@@ -8,8 +8,10 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         try
         {
-            var paths = args is ["--selection", var handle] ? Selection.Read(handle) : args;
-            Application.Run(new MainForm(paths));
+            var (paths, extract) = Selection.Parse(args);
+            using var form = new MainForm(paths);
+            if (extract) form.StartExtraction();
+            Application.Run(form);
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Files2Folder", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }

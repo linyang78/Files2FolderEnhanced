@@ -12,10 +12,13 @@ using namespace Microsoft::WRL;
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 3) return 1;
+    if (argc != 3 && argc != 4) return 1;
+    bool folders = argc == 4;
+    if (folders && wcscmp(argv[3], L"folders") != 0) return 1;
     CHECK(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
     CLSID id{};
-    CHECK(CLSIDFromString(L"{89431C81-7C4E-4160-9533-F81560C06392}", &id));
+    CHECK(CLSIDFromString(folders ? L"{629FFEF1-021E-44EE-8D4E-11165829A870}" :
+        L"{89431C81-7C4E-4160-9533-F81560C06392}", &id));
     ComPtr<IExplorerCommand> verb;
     if (GetEnvironmentVariableW(L"F2F_REGISTERED", nullptr, 0))
     {
@@ -33,12 +36,28 @@ int wmain(int argc, wchar_t** argv)
         CHECK(get(id, IID_PPV_ARGS(&factory)));
         CHECK(factory->CreateInstance(nullptr, IID_PPV_ARGS(&verb)));
     }
+    GUID canonical{};
+    CHECK(verb->GetCanonicalName(&canonical));
+    if (canonical != id) return 5;
+    PWSTR title = nullptr;
+    CHECK(verb->GetTitle(nullptr, &title));
+    bool named = title && (folders ?
+        (!wcscmp(title, L"提取文件至上一级目录") || !wcscmp(title, L"Move Files to Parent Folder")) :
+        (!wcscmp(title, L"分别归入同名文件夹") || !wcscmp(title, L"Move Each File to Its Own Folder")));
+    CoTaskMemFree(title);
+    if (!named) return 7;
+    PWSTR icon = nullptr;
+    CHECK(verb->GetIcon(nullptr, &icon));
+    bool valid = icon && wcsstr(icon, L"Files2Folder.exe,0");
+    CoTaskMemFree(icon);
+    if (!valid) return 6;
     int count = _wtoi(argv[2]);
     std::vector<PCIDLIST_ABSOLUTE> paths;
     for (int i = 0; i < count; i++)
     {
         PIDLIST_ABSOLUTE pidl{};
-        auto path = std::wstring(argv[1]) + L"\\中文 [file] " + std::to_wstring(i) + L".txt";
+        auto path = std::wstring(argv[1]) + (folders ? L"\\中文 [folder] " : L"\\中文 [file] ") +
+            std::to_wstring(i) + (folders ? L"" : L".txt");
         CHECK(SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr));
         paths.push_back(pidl);
     }

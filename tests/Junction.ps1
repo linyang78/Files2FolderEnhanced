@@ -53,3 +53,46 @@ try {
 } finally {
     [IO.Directory]::Delete($folder, $false)
 }
+
+$selected = (New-Item -ItemType Directory -Path "$root\selected").FullName
+$original = Join-Path $selected 'inside.txt'
+$lifted = Join-Path $root 'inside.txt'
+Set-Content -LiteralPath $original -Value ([guid]::NewGuid())
+$expected = (Get-FileHash -LiteralPath $original).Hash
+$inputDirs = [string[]]@($selected)
+$extract = [Files2Folder.Moves]::PreviewExtract($inputDirs, $token)
+if ($extract.Count -ne 1 -or $extract[0].State -ne 'Ready') { throw 'Expected extractable file' }
+[IO.Directory]::Move($selected, "$root\before")
+New-Item -ItemType Junction -Path $selected -Target $outside | Out-Null
+try {
+    $preview = [Files2Folder.Moves]::PreviewExtract($inputDirs, $token)
+    $result = [Files2Folder.Moves]::Execute($extract, $token, $null)
+    foreach ($item in $preview[0], $result[0]) {
+        if ($item.State -ne 'Skipped' -or $item.Reason -notmatch 'Reparse') { throw "Extraction followed link $item" }
+    }
+    if ((Test-Path -LiteralPath $lifted) -or (Get-ChildItem -Force -LiteralPath $outside)) { throw 'Extraction crossed junction' }
+    'PASS extraction rejects a junction before or after preview'
+} finally {
+    [IO.Directory]::Delete($selected, $false)
+}
+[IO.Directory]::Move("$root\before", $selected)
+$moved = [Files2Folder.Moves]::Execute($extract, $token, $null)
+if ($moved[0].State -ne 'Moved') { throw 'Extraction fixture was not moved' }
+$receipt = [Files2Folder.MoveRecord[]]@($moved[0].Receipt)
+$undo = [Files2Folder.Moves]::PreviewUndo($receipt, $token)
+if ($undo[0].State -ne 'Ready') { throw 'Expected safe undo' }
+[IO.Directory]::Move($selected, "$root\away")
+New-Item -ItemType Junction -Path $selected -Target $outside | Out-Null
+try {
+    $preview = [Files2Folder.Moves]::PreviewUndo($receipt, $token)
+    $result = [Files2Folder.Moves]::Execute($undo, $token, $null)
+    foreach ($item in $preview[0], $result[0]) {
+        if ($item.State -ne 'Skipped' -or $item.Reason -notmatch 'Reparse') { throw "Undo followed link $item" }
+    }
+    if ((Get-ChildItem -Force -LiteralPath $outside) -or (Get-FileHash -LiteralPath $lifted).Hash -ne $expected) {
+        throw 'Undo crossed junction or changed the file'
+    }
+    'PASS undo rejects a substituted junction and preserves content'
+} finally {
+    [IO.Directory]::Delete($selected, $false)
+}

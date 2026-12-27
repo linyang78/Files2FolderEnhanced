@@ -15,6 +15,7 @@ using namespace Microsoft::WRL;
 static HMODULE module;
 static std::atomic<long> active;
 static const CLSID commandId = {0x89431c81,0x7c4e,0x4160,{0x95,0x33,0xf8,0x15,0x60,0xc0,0x63,0x92}};
+static const CLSID extractId = {0x629ffef1,0x021e,0x44ee,{0x8d,0x4e,0x11,0x16,0x58,0x29,0xa8,0x70}};
 
 BOOL WINAPI DllMain(HINSTANCE handle, DWORD reason, LPVOID)
 {
@@ -34,7 +35,26 @@ static void Require(HRESULT hr)
     if (FAILED(hr)) throw hr;
 }
 
-static void Send(IShellItemArray* items)
+static bool ChineseUI()
+{
+    DWORD language = 0;
+    DWORD size = sizeof(language);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Files2FolderEnhanced.Portable", L"Language",
+        RRF_RT_REG_DWORD, nullptr, &language, &size) == ERROR_SUCCESS && (language == 1 || language == 2))
+        return language == 1;
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
+}
+
+static std::wstring AppPath()
+{
+    std::wstring exe(32768, L'\0');
+    DWORD length = GetModuleFileNameW(module, exe.data(), static_cast<DWORD>(exe.size()));
+    Check(length && length < exe.size());
+    exe.resize(exe.rfind(L'\\') + 1);
+    return exe + L"Files2Folder.exe";
+}
+
+static void Send(IShellItemArray* items, bool folders)
 {
     DWORD count = 0;
     Require(items->GetCount(&count));
@@ -61,11 +81,7 @@ static void Send(IShellItemArray* items)
         append(text, length * sizeof(wchar_t));
     }
 
-    std::wstring exe(32768, L'\0');
-    DWORD length = GetModuleFileNameW(module, exe.data(), static_cast<DWORD>(exe.size()));
-    Check(length && length < exe.size());
-    exe.resize(exe.rfind(L'\\') + 1);
-    exe += L"Files2Folder.exe";
+    const auto exe = AppPath();
 
     HANDLE read, write;
     Check(CreatePipe(&read, &write, nullptr, 0));
@@ -82,7 +98,8 @@ static void Send(IShellItemArray* items)
         cleanup(start.lpAttributeList, DeleteProcThreadAttributeList);
     Check(UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         &read, sizeof(read), nullptr, nullptr));
-    std::wstring args = L"\"" + exe + L"\" --selection " + std::to_wstring(reinterpret_cast<UINT_PTR>(read));
+    std::wstring args = L"\"" + exe + (folders ? L"\" --folder-selection " : L"\" --selection ") +
+        std::to_wstring(reinterpret_cast<UINT_PTR>(read));
     PROCESS_INFORMATION process{};
     Check(CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr, &start.StartupInfo, &process));
@@ -99,6 +116,7 @@ static void Send(IShellItemArray* items)
     }
 }
 
+template<bool folders>
 static void CALLBACK Dispatch(PTP_CALLBACK_INSTANCE callback, void* context)
 {
     FreeLibraryWhenCallbackReturns(callback, module);
@@ -109,7 +127,7 @@ static void CALLBACK Dispatch(PTP_CALLBACK_INSTANCE callback, void* context)
         {
             ComPtr<IShellItemArray> items;
             Require(CoGetInterfaceAndReleaseStream(static_cast<IStream*>(context), IID_PPV_ARGS(&items)));
-            Send(items.Get());
+            Send(items.Get(), folders);
         }
         catch (HRESULT error) { hr = error; }
         catch (...) { hr = E_FAIL; }
@@ -133,15 +151,23 @@ struct Lifetime
 
 class Command final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExplorerCommand>, Lifetime
 {
+    const bool folders;
 public:
+    explicit Command(bool extract) : folders(extract) {}
     HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray*, PWSTR* title) override
     {
-        return SHStrDupW(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE ?
-            L"分别归入同名文件夹" : L"Move Each File to Its Own Folder", title);
+        const bool zh = ChineseUI();
+        if (folders) return SHStrDupW(zh ? L"提取文件至上一级目录" : L"Move Files to Parent Folder", title);
+        return SHStrDupW(zh ? L"分别归入同名文件夹" : L"Move Each File to Its Own Folder", title);
     }
-    HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, PWSTR* icon) override { *icon = nullptr; return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, PWSTR* icon) override
+    {
+        *icon = nullptr;
+        try { return SHStrDupW((AppPath() + L",0").c_str(), icon); }
+        catch (...) { return E_NOTIMPL; }
+    }
     HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, PWSTR* tip) override { *tip = nullptr; return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* id) override { *id = commandId; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* id) override { *id = folders ? extractId : commandId; return S_OK; }
     HRESULT STDMETHODCALLTYPE GetState(IShellItemArray*, BOOL, EXPCMDSTATE* state) override
     {
         *state = ECS_ENABLED;
@@ -157,7 +183,7 @@ public:
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
             reinterpret_cast<LPCWSTR>(module), &pin)) return HRESULT_FROM_WIN32(GetLastError());
         ++active;
-        if (TrySubmitThreadpoolCallback(Dispatch, stream.Get(), nullptr))
+        if (TrySubmitThreadpoolCallback(folders ? Dispatch<true> : Dispatch<false>, stream.Get(), nullptr))
         {
             stream.Detach();
             return S_OK;
@@ -178,11 +204,13 @@ public:
 
 class Factory final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IClassFactory>, Lifetime
 {
+    const bool folders;
 public:
+    explicit Factory(bool extract) : folders(extract) {}
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** result) override
     {
         if (outer) return CLASS_E_NOAGGREGATION;
-        auto command = Make<Command>();
+        auto command = Make<Command>(folders);
         return command ? command.CopyTo(iid, result) : E_OUTOFMEMORY;
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override { active += lock ? 1 : -1; return S_OK; }
@@ -190,8 +218,8 @@ public:
 
 STDAPI DllGetClassObject(REFCLSID id, REFIID iid, void** result)
 {
-    if (id != commandId) return CLASS_E_CLASSNOTAVAILABLE;
-    auto factory = Make<Factory>();
+    if (id != commandId && id != extractId) return CLASS_E_CLASSNOTAVAILABLE;
+    auto factory = Make<Factory>(id == extractId);
     return factory ? factory.CopyTo(iid, result) : E_OUTOFMEMORY;
 }
 

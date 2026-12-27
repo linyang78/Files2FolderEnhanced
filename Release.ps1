@@ -9,7 +9,10 @@ $out = Join-Path $PSScriptRoot "artifacts\release\$version"
 $work = Join-Path $PSScriptRoot ('artifacts\build-' + [guid]::NewGuid().ToString('N'))
 $source = (New-Item -ItemType Directory -Path "$work\source").FullName
 $app = "$work\portable"
-$docs = 'README.md','README.zh-CN.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','preview.png','preview-en.png'
+$lite = "$work\lite"
+$runtimeVersion = '8.0.34'
+$docs = 'README.md','README.zh-CN.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','preview.png','preview-en.png',
+    'settings.png','settings-en.png'
 
 function New-ReleaseZip($folder, $path) {
     $zip = [IO.Compression.ZipFile]::Open($path, 'Create')
@@ -43,22 +46,35 @@ Push-Location $source
 try {
     & .\shell\build.cmd
     if ($LASTEXITCODE) { throw 'Native compilation failed' }
-    dotnet publish src/App -c Release -r win-x64 --self-contained true -o $app -p:DebugType=None -p:RuntimeFrameworkVersion=8.0.31 -p:IncludeSourceRevisionInInformationalVersion=false
+    $publish = @('publish','src/App','-c','Release','-r','win-x64','-p:DebugType=None','-p:UseSharedCompilation=false',
+        "-p:RuntimeFrameworkVersion=$runtimeVersion",'-p:IncludeSourceRevisionInInformationalVersion=false')
+    dotnet @publish --self-contained true -o $app
     if ($LASTEXITCODE) { throw 'Application build failed' }
     $packages = (Get-Content src/App/obj/project.assets.json -Raw | ConvertFrom-Json -AsHashtable).project.restore.packagesPath
-    $runtime = "$packages\microsoft.netcore.app.runtime.win-x64\8.0.31"
-    $desktop = "$packages\microsoft.windowsdesktop.app.runtime.win-x64\8.0.31"
+    $runtime = "$packages\microsoft.netcore.app.runtime.win-x64\$runtimeVersion"
+    $desktop = "$packages\microsoft.windowsdesktop.app.runtime.win-x64\$runtimeVersion"
     $licenses = (New-Item -ItemType Directory -Path "$app\licenses").FullName
     Copy-Item -LiteralPath "$runtime\LICENSE.TXT" -Destination "$licenses\dotnet.txt"
     Copy-Item -LiteralPath "$runtime\THIRD-PARTY-NOTICES.TXT" -Destination $licenses
     Copy-Item -LiteralPath "$desktop\LICENSE" -Destination "$licenses\windowsdesktop.txt"
-    Copy-Item -LiteralPath ($docs + @('artifacts\native\Shell.dll','package\Classic.ps1')) -Destination $app
+    dotnet @publish --self-contained false -o $lite
+    if ($LASTEXITCODE) { throw 'Lite build failed' }
+    Copy-Item -LiteralPath $licenses -Recurse -Destination "$lite\licenses"
+    foreach ($target in $app,$lite) {
+        Copy-Item -LiteralPath ($docs + @('artifacts\native\Shell.dll','package\Classic.ps1')) -Destination $target
+    }
     New-ReleaseZip $app "$work\$name-win-x64.zip"
+    New-ReleaseZip $lite "$work\$name-win-x64-lite.zip"
 
     $unpacked = "$work\unpacked"
     [IO.Compression.ZipFile]::ExtractToDirectory("$work\$name-win-x64.zip", $unpacked)
+    [IO.Compression.ZipFile]::ExtractToDirectory("$work\$name-win-x64-lite.zip", "$work\unpacked-lite")
+    foreach ($component in 'Core.dll','Shell.dll','Files2Folder.dll') {
+        if ((Get-FileHash -LiteralPath "$unpacked\$component").Hash -ne
+            (Get-FileHash -LiteralPath "$work\unpacked-lite\$component").Hash) { throw "Lite component differs: $component" }
+    }
     $check = "$work\checks"
-    dotnet build tests -c Release -o $check
+    dotnet build tests -c Release -o $check -p:UseSharedCompilation=false
     if ($LASTEXITCODE) { throw 'Test compilation failed' }
     Copy-Item -LiteralPath "$unpacked\Core.dll","$unpacked\Shell.dll",'artifacts\native\Probe.exe' -Destination $check
     Copy-Item -LiteralPath "$check\Tests.exe" -Destination "$check\Files2Folder.exe"

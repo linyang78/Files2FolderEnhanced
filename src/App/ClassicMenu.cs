@@ -2,12 +2,13 @@ using Microsoft.Win32;
 
 namespace Files2Folder;
 
-internal sealed class ClassicMenu(RegistryKey user, string directory)
+internal sealed class ClassicMenu(RegistryKey user, string directory, bool folders = false)
 {
-    private const string Id = "{89431C81-7C4E-4160-9533-F81560C06392}";
-    private const string Class = @"Software\Classes\CLSID\" + Id;
-    private const string Server = Class + @"\InprocServer32";
-    private const string Verb = @"Software\Classes\*\shell\Files2FolderEnhanced";
+    private string Id => folders ? "{629FFEF1-021E-44EE-8D4E-11165829A870}" : "{89431C81-7C4E-4160-9533-F81560C06392}";
+    private string Class => @"Software\Classes\CLSID\" + Id;
+    private string Server => Class + @"\InprocServer32";
+    private string Verb => folders ? @"Software\Classes\Directory\shell\Files2FolderEnhanced.Extract"
+        : @"Software\Classes\*\shell\Files2FolderEnhanced";
     internal const string Preferences = @"Software\Files2FolderEnhanced.Portable";
     private readonly string dll = Path.Combine(directory, "Shell.dll");
 

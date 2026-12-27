@@ -2,10 +2,11 @@
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+ xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
- IgnorableNamespaces="uap desktop4 com rescap">
- <Identity Name="Files2FolderEnhanced.Local" Publisher="CN=Files2Folder Enhanced" Version="0.3.0.0" ProcessorArchitecture="x64"/>
+ IgnorableNamespaces="uap desktop4 desktop5 com rescap">
+ <Identity Name="Files2FolderEnhanced.Local" Publisher="CN=Files2Folder Enhanced" Version="0.4.0.0" ProcessorArchitecture="x64"/>
  <Properties>
   <DisplayName>Files2Folder Enhanced</DisplayName>
   <PublisherDisplayName>Files2Folder Enhanced</PublisherDisplayName>
@@ -22,6 +23,7 @@
      <com:ComServer>
       <com:SurrogateServer AppId="89431C81-7C4E-4160-9533-F81560C06392" DisplayName="Files2Folder Enhanced">
        <com:Class Id="89431C81-7C4E-4160-9533-F81560C06392" Path="Shell.dll" ThreadingModel="STA"/>
+       <com:Class Id="629FFEF1-021E-44EE-8D4E-11165829A870" Path="Shell.dll" ThreadingModel="STA"/>
       </com:SurrogateServer>
      </com:ComServer>
     </com:Extension>
@@ -30,6 +32,9 @@
       <desktop4:ItemType Type="*">
        <desktop4:Verb Id="MoveEach" Clsid="89431C81-7C4E-4160-9533-F81560C06392"/>
       </desktop4:ItemType>
+      <desktop5:ItemType Type="Directory">
+       <desktop5:Verb Id="ExtractFiles" Clsid="629FFEF1-021E-44EE-8D4E-11165829A870"/>
+      </desktop5:ItemType>
      </desktop4:FileExplorerContextMenus>
     </desktop4:Extension>
    </Extensions>

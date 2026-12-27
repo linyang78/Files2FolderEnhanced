@@ -2,12 +2,18 @@ using Files2Folder;
 using System.Diagnostics;
 using System.Security.Cryptography;
 
-if (args is ["--selection", var handle]) { ShellChecks.Receive(handle); return; }
+if (args is ["--selection" or "--folder-selection", _]) { ShellChecks.Receive(args); return; }
 if (args is ["--shell", var folder]) { ShellChecks.Test(folder); return; }
+if (args is ["--paced"]) { PacedRun.Test(); return; }
+if (args is ["--layout"]) { LayoutChecks.Test(); return; }
+MainForm.CheckInteraction();
+if (args is ["--ui"]) return;
 LayoutChecks.Test();
-if (args is ["--layout"]) return;
 MenuChecks.Test();
 ShellChecks.CheckInvalidInput();
+BatchChecks.Test();
+UndoChecks.Test();
+HistoryChecks.Test();
 
 static void Expect(bool ok, string message)
 {
@@ -80,6 +86,14 @@ try
     Verify("conflicts", Select("exists.mp4","blocked.dat","noext",".gitignore"));
     Verify("bad input", Moves.Preview([At("missing"), At("set"), At("CON.txt"), @"C:\..\x.txt",
         "x.txt", At("x:ads"), At("trailing .txt"), At("LPT¹.txt")]));
+    var namesToReject = new[] { "CoN.txt", "nUl.config", "cOnIn$.log", "ConOut$.data", "Com4.bin", "lpt².txt",
+        "prn .cfg", "aUx.v2.avi", "a*.txt", "test?.srt", @"bad.\x.txt", @"bad \x.mp4", "\ud800.txt", "\udc00.txt", "a.\ud800" };
+    foreach (string invalid in namesToReject)
+    {
+        var reason = Moves.Preview([Path.Combine(root.FullName, invalid)]).Single();
+        Expect(reason.State == State.Skipped && reason.Reason.Contains(" / "), "name validation: " + invalid);
+    }
+    Console.WriteLine("PASS reserved names, unsafe components and invalid surrogate pairs");
     var race = Select("race.mov");
     Put("race/race.mov");
     Verify("concurrent destination", race);
@@ -89,6 +103,29 @@ try
     Verify("source replaced", swap);
     string unique = Put("unique.txt");
     Verify("duplicate", Moves.Preview([unique, unique]), ("unique.txt","unique/unique.txt"));
+
+    var related = new[] { Put("media/Film.mp4"), Put("media/Film.v2.mkv"), Put("media/Film.v2.zh-Hans.srt"),
+        Put("media/Film.v2.eng.forced.ass"), Put("media/Film.cover.jpg"), Put("other/Film.zh.srt") };
+    Put("other/Film.mp4");
+    Put("media/Film.fr.srt");
+    Verify("selected sidecars use the longest video stem in their own folder", Moves.PreviewRule(related, NamingRule.Sidecars, ""),
+        ("media/Film.mp4", "media/Film/Film.mp4"), ("media/Film.v2.mkv", "media/Film.v2/Film.v2.mkv"),
+        ("media/Film.v2.zh-Hans.srt", "media/Film.v2/Film.v2.zh-Hans.srt"),
+        ("media/Film.v2.eng.forced.ass", "media/Film.v2/Film.v2.eng.forced.ass"),
+        ("media/Film.cover.jpg", "media/Film/Film.cover.jpg"), ("other/Film.zh.srt", "other/Film.zh/Film.zh.srt"));
+    Verify("prefix includes matching files only", Moves.PreviewRule(
+        [Put("prefix/旅程_01.txt"), Put("prefix/旅程_02.txt"), Put("prefix/leave.txt"), Put("prefix/_empty.txt")],
+        NamingRule.Prefix, "_"), ("prefix/旅程_01.txt","prefix/旅程/旅程_01.txt"),
+        ("prefix/旅程_02.txt","prefix/旅程/旅程_02.txt"));
+    Verify("remove literal from folder only", Moves.PreviewRule([Put("label/Film [4K].mp4"), Put("label/untagged.txt")],
+        NamingRule.RemoveText, "[4K]"), ("label/Film [4K].mp4", "label/Film/Film [4K].mp4"));
+    Verify("regex match, unsafe resulting folder rejected", Moves.PreviewRule(
+        [Put("rx/AB-12 preview.jpg"), Put("rx/CON sample.jpg"), Put("rx/no-match.txt")],
+        NamingRule.Match, @"^[A-Z]+(-\d+)?"), ("rx/AB-12 preview.jpg", "rx/AB-12/AB-12 preview.jpg"));
+    foreach (string pattern in new[] { "", "[", @"(.)\1", "^", new string('x', 256) })
+        Expect(Moves.PreviewRule([At("rx/CON sample.jpg")], NamingRule.Match, pattern).Single().State == State.Skipped,
+            "bad regex accepted");
+    Console.WriteLine("PASS empty, invalid, unsupported and overlong patterns");
 
     string[] from = [Put("merge/甲.v2.mp4"), Put("merge/B [1].srt"), Put("merge/README")];
     Put("merge/unselected.txt");

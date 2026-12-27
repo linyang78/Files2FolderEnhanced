@@ -15,12 +15,22 @@ internal static class Native
         public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicInfo
+    {
+        public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+        public uint Attributes;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share,
         IntPtr security, uint disposition, uint flags, IntPtr template);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out Info info);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out BasicInfo info, uint size);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateDirectoryW(string path, IntPtr attributes);
@@ -76,6 +86,10 @@ internal static class Native
         throw new Win32Exception(error);
     }
 
+    // Losing optional undo metadata after a successful rename must not turn a move into a failure.
+    internal static long ChangeTime(SafeFileHandle file) =>
+        GetFileInformationByHandleEx(file, 0, out var info, (uint)Marshal.SizeOf<BasicInfo>()) ? info.ChangeTime : 0;
+
     internal static void Rename(SafeFileHandle source, string destination)
     {
         // x64 FILE_RENAME_INFO: ReplaceIfExists = FALSE, RootDirectory = NULL.
@@ -92,23 +106,27 @@ internal static class Native
 internal sealed class DirectoryLocks : IDisposable
 {
     private readonly List<SafeFileHandle> handles = [];
-    private string? pinned;
+    private string? pinned, writeParent;
+    private FolderId identity;
 
-    internal void Hold(string path)
+    internal FolderId Hold(string path, string? targetParent = null)
     {
-        // Only reuse the exact parent while all its ancestors remain pinned against writes and renames.
-        if (pinned == path) return;
+        // Upward moves need FILE_ADD_FILE on the pinned parent, just like downward moves.
+        if (pinned == path && writeParent == targetParent) return identity;
         Release();
         for (int end = 3; ; )
         {
-            var handle = Native.Open(path[..end], true);
+            string part = path[..end];
+            var handle = Native.Open(part, true, move: part == targetParent);
             handles.Add(handle);
-            Native.Inspect(handle, true);
+            identity = Native.Inspect(handle, true).Folder;
             if (end == path.Length) break;
             end = path.IndexOf('\\', end == 3 ? end : end + 1);
             if (end < 0) end = path.Length;
         }
         pinned = path;
+        writeParent = targetParent;
+        return identity;
     }
 
     internal void Release()

@@ -6,7 +6,7 @@ call "%VS%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64 || exit
 if not exist artifacts\native mkdir artifacts\native
 pushd artifacts\native
 set "OPTS=/nologo /std:c++17 /utf-8 /EHsc /W4 /WX /O2 /MT /guard:cf /DUNICODE /D_UNICODE"
-cl %OPTS% /LD ..\..\shell\Shell.cpp ole32.lib shell32.lib user32.lib shlwapi.lib uuid.lib /link /DEF:..\..\shell\exports.def /Brepro /guard:cf || exit /b 1
+cl %OPTS% /LD ..\..\shell\Shell.cpp ole32.lib shell32.lib user32.lib shlwapi.lib advapi32.lib uuid.lib /link /DEF:..\..\shell\exports.def /Brepro /guard:cf || exit /b 1
 cl %OPTS% ..\..\tests\Probe.cpp ole32.lib shell32.lib user32.lib uuid.lib || exit /b 1
 popd
 

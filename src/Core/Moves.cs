@@ -1,8 +1,20 @@
+using System.Buffers;
 using System.ComponentModel;
 
 namespace Files2Folder;
 
-public record Identity(uint Volume, ulong Index, ulong Created, ulong Written, ulong Size);
+public record Identity(uint Volume, ulong Index, ulong Created, ulong Written, ulong Size)
+{
+    internal FolderId Folder => new(Volume, Index, Created);
+}
+public readonly record struct FolderId(uint Volume, ulong Index, ulong Created);
+public sealed record MoveRecord(string Original, string Current, Identity File, long Changed,
+    FolderId OriginalFolder, FolderId CurrentFolder)
+{
+    public bool CanVerify() => File is { Index: > 0, Created: > 0, Volume: > 0 } && Changed > 0 &&
+        CurrentFolder is { Index: > 0, Created: > 0 } && OriginalFolder is { Index: > 0, Created: > 0 } &&
+        File.Volume == OriginalFolder.Volume && File.Volume == CurrentFolder.Volume;
+}
 public enum State { Ready, Moved, Skipped, Failed, Cancelled }
 public sealed record Item
 {
@@ -12,44 +24,74 @@ public sealed record Item
     public State State { get; internal init; }
     public string Reason { get; internal init; } = "";
     public Identity? FileId { get; internal init; }
+    public bool Excluded { get; internal init; }
+    public MoveRecord? Receipt { get; internal init; }
+    internal MoveRecord? UndoOf { get; init; }
+    internal FolderId? SourceFolder { get; init; }
+    internal FolderId? DestinationFolder { get; init; }
     internal bool RequiresNewFolder { get; init; }
+    internal int ErrorCode { get; init; }
 }
 
 internal sealed class Skip(string reason) : Exception(reason);
 
-public static class Moves
+public static partial class Moves
 {
-    private static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
+    private static readonly SearchValues<char> InvalidNameChars = SearchValues.Create(Path.GetInvalidFileNameChars());
 
-    internal static void CheckName(string name)
+    private static void CheckName(ReadOnlySpan<char> name)
     {
         int dot = name.IndexOf('.');
-        var stem = (dot < 0 ? name : name[..dot]).TrimEnd().ToUpperInvariant();
-        if (name.Length is 0 or > 255 || name.EndsWith('.') || name.EndsWith(' ') ||
-            name.IndexOfAny(InvalidNameChars) >= 0 ||
-            stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
-            (stem.Length == 4 && stem[..3] is "COM" or "LPT" && "0123456789¹²³".Contains(stem[3])))
+        var stem = (dot < 0 ? name : name[..dot]).TrimEnd();
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        bool reserved = stem.Length switch
+        {
+            3 => stem.Equals("CON", comparison) || stem.Equals("PRN", comparison) ||
+                stem.Equals("AUX", comparison) || stem.Equals("NUL", comparison),
+            4 => (stem[..3].Equals("COM", comparison) || stem[..3].Equals("LPT", comparison)) &&
+                "0123456789¹²³".Contains(stem[3]),
+            6 => stem.Equals("CONIN$", comparison),
+            7 => stem.Equals("CONOUT$", comparison),
+            _ => false
+        };
+        if (name.Length is 0 or > 255 || name[^1] is '.' or ' ' || name.ContainsAny(InvalidNameChars) || reserved)
             throw new Skip("Invalid or reserved name / 名称为空、非法或保留");
     }
 
-    internal static void CheckPath(string path)
+    private static void CheckPath(string path)
     {
-        if (path.Length is < 4 or > 32760 || !char.IsAsciiLetter(path[0]) || path[1..3] != @":\" ||
-            path != Path.GetFullPath(path) || path.Any(char.IsSurrogate) && !ValidUnicode(path))
+        if (path.Length is < 4 or > 32760 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\' ||
+            path != Path.GetFullPath(path) || !ValidUnicode(path))
             throw new Skip("Unsupported path / 路径格式不受支持");
-        foreach (var name in path[3..].Split('\\')) CheckName(name);
+        var rest = path.AsSpan(3);
+        int separator;
+        while ((separator = rest.IndexOf('\\')) >= 0)
+        {
+            CheckName(rest[..separator]);
+            rest = rest[(separator + 1)..];
+        }
+        CheckName(rest);
     }
 
-    private static bool ValidUnicode(string path) =>
-        string.Concat(path.EnumerateRunes().Select(r => r.ToString())) == path;
+    private static bool ValidUnicode(string path)
+    {
+        for (int i = 0; i < path.Length; i++)
+        {
+            if (!char.IsSurrogate(path[i])) continue;
+            if (!char.IsSurrogatePair(path, i)) return false;
+            i++;
+        }
+        return true;
+    }
 
     public static IReadOnlyList<Item> Preview(IEnumerable<string> paths, CancellationToken stop = default,
-        Action<int>? progress = null, int delayMs = 0) => BuildPlan(paths, null, stop, progress, delayMs);
+        Action<int>? progress = null, int delayMs = 0, BatchControl? control = null) =>
+        BuildPlan(paths, null, stop, progress, delayMs, control);
 
     private const string Occupied = "Choose an unused folder name / 名称已被占用，请换一个新文件夹名";
 
     public static IReadOnlyList<Item> PreviewMerge(IReadOnlyList<string> paths, string folderName,
-        CancellationToken stop = default, Action<int>? progress = null, int delayMs = 0)
+        CancellationToken stop = default, Action<int>? progress = null, int delayMs = 0, BatchControl? control = null)
     {
         if (paths.Count == 0) return [];
         try
@@ -68,6 +110,7 @@ public static class Moves
             }
             string target = Path.Combine(parent!, folderName);
             CheckPath(target);
+            if (control?.Wait(0, stop) == false) stop.ThrowIfCancellationRequested();
             using var locks = new DirectoryLocks();
             locks.Hold(parent!);
             if (Native.Exists(target)) throw new Skip(Occupied);
@@ -76,13 +119,13 @@ public static class Moves
         {
             return paths.Select(path => Error(new Item(path), ex)).ToArray();
         }
-        return BuildPlan(paths, folderName, stop, progress, delayMs);
+        return BuildPlan(paths, folderName, stop, progress, delayMs, control);
     }
 
     private static IReadOnlyList<Item> BuildPlan(IEnumerable<string> paths, string? mergeFolder,
-        CancellationToken stop, Action<int>? progress, int delayMs)
+        CancellationToken stop, Action<int>? progress, int delayMs, BatchControl? control, Func<string, string>? folderFor = null)
     {
-        using var batch = new Batch(delayMs, stop);
+        using var batch = new Batch(delayMs, stop, control);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var plan = new List<Item>();
         foreach (var path in paths)
@@ -94,7 +137,7 @@ public static class Moves
                 CheckPath(path);
                 if (!seen.Add(path)) throw new Skip("Duplicate / 重复选择");
                 var name = Path.GetFileName(path);
-                var folder = mergeFolder ?? Path.GetFileNameWithoutExtension(name);
+                var folder = mergeFolder ?? folderFor?.Invoke(path) ?? Path.GetFileNameWithoutExtension(name);
                 CheckName(folder);
                 item = item with
                 {
@@ -115,83 +158,112 @@ public static class Moves
     private static Item Error(Item item, Exception ex)
     {
         var skipped = ex is Skip or Win32Exception { NativeErrorCode: 2 or 3 or 80 or 183 };
-        return item with { State = skipped ? State.Skipped : State.Failed, Reason = ex.Message };
+        int code = ex is Win32Exception win ? win.NativeErrorCode : ex is IOException ? ex.HResult & 0xffff : 0;
+        return item with { State = skipped ? State.Skipped : State.Failed, Reason = ex.Message, ErrorCode = code };
     }
 
-    private sealed class Batch(int delayMs, CancellationToken stop) : IDisposable
+    private sealed class Batch : IDisposable
     {
         private readonly DirectoryLocks parents = new();
-        private readonly int interval = delayMs is >= 0 and <= 60000 ? delayMs
-            : throw new ArgumentOutOfRangeException(nameof(delayMs));
-        private bool started;
-        private (string Path, uint Volume, ulong Index, ulong Created)? mergeDirectory;
+        private readonly int interval;
+        private readonly CancellationToken stop;
+        private readonly BatchControl control;
+        private (string Path, FolderId Id)? mergeDirectory;
         private string? mergeBlocked;
+
+        internal Batch(int delayMs, CancellationToken stop, BatchControl? control)
+        {
+            interval = delayMs is >= 0 and <= 60000 ? delayMs : throw new ArgumentOutOfRangeException(nameof(delayMs));
+            this.stop = stop;
+            this.control = control ?? new BatchControl();
+            this.control.Validate();
+        }
 
         internal Item Process(Item item, bool execute)
         {
             if (item.RequiresNewFolder && mergeBlocked != null && !stop.IsCancellationRequested)
                 throw new Skip(mergeBlocked);
-            if (started && interval > 0 && !stop.IsCancellationRequested) stop.WaitHandle.WaitOne(interval);
-            if (stop.IsCancellationRequested)
+            if (!control.Wait(control.Delay(interval), stop, parents))
             {
                 if (!execute) stop.ThrowIfCancellationRequested();
                 return item with { State = State.Cancelled, Reason = "Cancelled / 已取消" };
             }
-            started = true;
-            try
-            {
-                CheckPath(item.Destination);
-                parents.Hold(Path.GetDirectoryName(item.Source)!);
-                using var file = Native.Open(item.Source, false, execute);
-                var id = Native.Inspect(file, false);
-                if (execute && item.FileId != id) throw new Skip("Source changed / 源文件已改变");
+            var start = control.Begin(item.Source);
+            Item result;
+            try { result = ProcessFile(item, execute); }
+            catch (Exception ex) when (Expected(ex)) { result = Error(item, ex); }
+            control.Complete(start, result);
+            if (interval > 0 || control.Reason != PauseReason.None) parents.Release();
+            return result;
+        }
 
-                string target = Path.GetDirectoryName(item.Destination)!;
-                if (execute && (!item.RequiresNewFolder || mergeDirectory == null))
-                {
-                    bool created = Native.Create(target);
-                    if (item.RequiresNewFolder && !created) throw new Skip(mergeBlocked = Occupied);
-                }
-                if (execute || !item.RequiresNewFolder && Native.Exists(target))
-                {
-                    using var directory = Native.Open(target, directory: true, move: execute);
-                    var info = Native.Inspect(directory, true);
-                    if (item.RequiresNewFolder)
-                    {
-                        // Adding files changes the directory's last-write time. Its file ID must stay stable.
-                        var identity = (target, info.Volume, info.Index, info.Created);
-                        if (info.Index == 0 || mergeDirectory != null && mergeDirectory != identity)
-                            throw new Skip(mergeBlocked = "Cannot verify the new folder / 无法确认目标仍为本次新建的文件夹");
-                        mergeDirectory = identity;
-                    }
-                    if (Native.Exists(item.Destination)) throw new Skip("Destination exists / 目标文件已存在");
-                    if (execute) Native.Rename(file, item.Destination);
-                }
-                return item with { FileId = id, State = execute ? State.Moved : State.Ready };
-            }
-            finally
+        private Item ProcessFile(Item item, bool execute)
+        {
+            CheckPath(item.Destination);
+            string source = Path.GetDirectoryName(item.Source)!;
+            string target = Path.GetDirectoryName(item.Destination)!;
+            bool upward = Path.GetDirectoryName(source) == target;
+            var parent = parents.Hold(source, upward && execute ? target : null);
+            if (item.SourceFolder is { } expected && expected != parent)
+                throw new Skip("Source folder changed / 源文件夹已改变");
+            using var file = Native.Open(item.Source, false, execute);
+            var id = Native.Inspect(file, false);
+            if ((execute || item.UndoOf != null) && item.FileId != id ||
+                item.UndoOf is { } undo && Native.ChangeTime(file) != undo.Changed)
+                throw new Skip("Source changed / 源文件已改变");
+
+            bool existingOnly = upward || item.UndoOf != null || item.DestinationFolder != null;
+            if (execute && !existingOnly && (!item.RequiresNewFolder || mergeDirectory == null))
             {
-                if (interval > 0) parents.Release();
+                bool created = Native.Create(target);
+                if (item.RequiresNewFolder && !created) throw new Skip(mergeBlocked = Occupied);
             }
+            if (!execute && !existingOnly && (item.RequiresNewFolder || !Native.Exists(target)))
+                return item with { FileId = id, SourceFolder = parent };
+
+            using var directory = Native.Open(target, directory: true, move: execute);
+            var folder = Native.Inspect(directory, true).Folder;
+            if (item.DestinationFolder is { } destination && destination != folder)
+                throw new Skip("Destination folder changed / 目标文件夹已改变");
+            if (item.RequiresNewFolder)
+            {
+                if (folder.Index == 0 || mergeDirectory != null && mergeDirectory != (target, folder))
+                    throw new Skip(mergeBlocked = "Cannot verify the new folder / 无法确认目标仍为本次新建的文件夹");
+                mergeDirectory = (target, folder);
+            }
+            if (Native.Exists(item.Destination)) throw new Skip("Destination exists / 目标文件已存在");
+            if (!execute)
+                return item with { FileId = id, SourceFolder = parent, DestinationFolder = folder };
+            Native.Rename(file, item.Destination);
+            var receipt = control.RecordUndo && item.UndoOf == null
+                ? new MoveRecord(item.Source, item.Destination, id, Native.ChangeTime(file), parent, folder) : null;
+            return item with { State = State.Moved, Receipt = receipt };
         }
 
         public void Dispose() => parents.Dispose();
     }
 
     public static IReadOnlyList<Item> Execute(IReadOnlyList<Item> plan, CancellationToken stop = default,
-        Action<int>? progress = null, int delayMs = 0)
+        Action<int>? progress = null, int delayMs = 0, BatchControl? control = null, IReadOnlySet<string>? excluded = null)
     {
-        using var batch = new Batch(delayMs, stop);
-        var results = new List<Item>(plan.Count);
-        foreach (var item in plan)
+        using var batch = new Batch(delayMs, stop, control);
+        var results = new Item[plan.Count];
+        control?.Track(results);
+        for (int i = 0; i < plan.Count; i++)
         {
-            if (item.State != State.Ready) results.Add(item);
-            else
+            var item = plan[i];
+            if (item.State == State.Ready)
             {
-                try { results.Add(batch.Process(item, true)); }
-                catch (Exception ex) when (Expected(ex)) { results.Add(Error(item, ex)); }
+                if (excluded?.Contains(item.Source) == true)
+                    item = item with { State = State.Skipped, Excluded = true, Reason = "Not selected / 未勾选" };
+                else
+                {
+                    try { item = batch.Process(item, true); }
+                    catch (Exception ex) when (Expected(ex)) { item = Error(item, ex); }
+                }
             }
-            progress?.Invoke(results.Count);
+            Volatile.Write(ref results[i], item);
+            progress?.Invoke(i + 1);
         }
         return results;
     }

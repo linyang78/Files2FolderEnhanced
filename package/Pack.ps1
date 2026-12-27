@@ -6,13 +6,11 @@ Add-Type -AssemblyName System.Drawing
 foreach ($size in 44,50,150) {
     $image = [Drawing.Bitmap]::new($size, $size)
     $g = [Drawing.Graphics]::FromImage($image)
-    $g.ScaleTransform($size/100, $size/100)
-    $g.FillRectangle([Drawing.Brushes]::SteelBlue, 6, 18, 40, 18)
-    $g.FillRectangle([Drawing.Brushes]::SteelBlue, 6, 30, 88, 54)
-    $g.FillRectangle([Drawing.Brushes]::White, 26, 44, 48, 8)
-    $g.FillRectangle([Drawing.Brushes]::White, 26, 62, 30, 8)
+    $icon = [Drawing.Icon]::ExtractIcon((Join-Path $Folder "Files2Folder.exe"), 0, $size)
+    $g.DrawIcon($icon, [Drawing.Rectangle]::new(0, 0, $size, $size))
     $image.Save((Join-Path $Folder "Logo$size.png"), [Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose()
+    $icon.Dispose()
     $image.Dispose()
 }
 & "$kit\makeappx.exe" pack /d $Folder /p "$Folder.msix" /o

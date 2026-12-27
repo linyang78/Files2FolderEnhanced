@@ -6,6 +6,14 @@ namespace Files2Folder;
 
 public static class Selection
 {
+    public static (string[] Paths, bool Extract) Parse(string[] args) => args switch
+    {
+        ["--selection", var handle] => (Read(handle), false),
+        ["--folder-selection", var handle] => (Read(handle), true),
+        ["--extract", .. var folders] => (folders, true),
+        _ => (args, false)
+    };
+
     public static string[] Read(string value)
     {
         using var handle = new SafeFileHandle((nint)long.Parse(value, CultureInfo.InvariantCulture), true);

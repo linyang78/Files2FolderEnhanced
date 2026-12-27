@@ -2,105 +2,132 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**Windows 11 x64 · Portable preview 0.3.0 · [MIT License](LICENSE)**
+**Windows 11 x64 · 0.4.0 preview · [MIT License](LICENSE)**
 
-[Download for Windows x64](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v0.3.0/Files2FolderEnhanced-0.3.0-win-x64.zip) · [Release notes and SHA-256 checksums](https://github.com/linyang78/Files2FolderEnhanced/releases/tag/v0.3.0)
+Organize selected files in File Explorer. Move each file into its own folder, collect a batch in one new folder, or move files up one level. Preview the exact destinations, uncheck anything you want to leave behind, and confirm once. Existing files are never overwritten.
 
-Organize selected files in File Explorer. Give each file its own folder or move the whole selection into one new folder. Preview every destination before you confirm. Files2Folder Enhanced keeps the original filenames, leaves unselected files alone, and never overwrites an existing file.
+[Download the portable ZIP](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v0.4.0/Files2FolderEnhanced-0.4.0-win-x64.zip) · [Download the Lite ZIP](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v0.4.0/Files2FolderEnhanced-0.4.0-win-x64-lite.zip) · [Release notes and SHA-256 checksums](https://github.com/linyang78/Files2FolderEnhanced/releases/tag/v0.4.0)
 
-| Selected file | Separate folders (default) | One new folder named `Coastal trip` |
-|---|---|---|
-| `Beach.mp4` | `Beach\Beach.mp4` | `Coastal trip\Beach.mp4` |
-| `Beach.srt` | `Beach\Beach.srt` | `Coastal trip\Beach.srt` |
-| `Notes.v2.txt` | `Notes.v2\Notes.v2.txt` | `Coastal trip\Notes.v2.txt` |
+| Package | Choose it if… |
+|---|---|
+| **Portable** | You want to extract and run the app. It includes the .NET 8.0.34 runtime. |
+| **Lite** | You already have the x64 .NET 8 Desktop Runtime 8.0.34 or a later 8.0 patch. The features are the same. |
 
-![English preview showing six selected files ready to move into a new folder named Coastal trip](preview-en.png)
+![Preview of six files selected for a move into one new folder named Coastal trip](preview-en.png)
 
 <a name="english-quick-start"></a>
 
 ## Quick start
 
-The portable app includes the .NET 8 runtime. It displays Simplified Chinese when your Windows display language is Chinese and English otherwise. You don't need administrator privileges, an account, or a background service.
+1. Download a ZIP above. The packages are unsigned. In PowerShell, compare `Get-FileHash .\Files2FolderEnhanced-0.4.0-win-x64.zip -Algorithm SHA256` with the matching entry in `SHA256SUMS.txt`. Use the Lite filename if you chose Lite.
+2. Extract the **entire ZIP** into a local folder that only you can modify. Run **Files2Folder.exe**. No administrator privileges, account, or background service are required.
+3. On first launch, choose **Yes** to add the classic Explorer command for files or **No** to skip it. Both commands are available under **Settings → Explorer**. You can also drag items into the app.
+4. Choose a mode. Check the paths, status, and number of selected files. Hover for a full path or press Ctrl+C to copy the selected rows. Press Space to toggle multiple highlighted rows.
+5. Click **Confirm move**. You can pause, resume, or cancel between items. The current file system call may need to return first. Completed moves stay in place.
 
-1. Download `Files2FolderEnhanced-0.3.0-win-x64.zip` from the release above. The package is unsigned. To verify it in PowerShell, compare the output of `Get-FileHash .\Files2FolderEnhanced-0.3.0-win-x64.zip -Algorithm SHA256` with the matching entry in `SHA256SUMS.txt`.
-2. Extract the entire ZIP to a local folder that only you can modify. Keep all files and subfolders together. Open **Files2Folder.exe**.
-3. On first launch, choose **Yes** to add the optional Explorer command for your Windows account. Choose **No** to skip setup. You can change this later under **Explorer menu…**.
-4. Drag files into the window or click **Choose files…**. If you enabled the Explorer command, select files with Ctrl or Shift, right-click, then choose **Show more options → Move Each File to Its Own Folder**.
-5. Keep **Separate folders** or choose **One new folder**, enter an unused folder name, and click **Preview** or press Enter. Editing the folder name clears the previous preview.
-6. Review the paths, file count, and reasons for skipped items. Hover over a cell to see its full value or select rows and press Ctrl+C to copy their details. Click **Confirm move** when the count and destinations are correct.
+Filters change the view only. Click **Show all** to return to the complete list before confirming. Editing a rule or folder name invalidates the previous preview. Exclusions stay with the same selection.
 
-**Cancel** stops pending work during preview, a delay, or a move. An active file system operation may need to finish first. Completed moves stay in place. Check the results before closing the window. This preview has no undo feature.
+## Choose a mode
 
-You can also pass full file paths from PowerShell. The app still asks for confirmation. For large selections, use the Explorer command to avoid command-line length limits.
+| Mode | Input | Result |
+|---|---|---|
+| **Separate** (default) | `Beach.mp4`, `Beach.srt`, `Notes.v2.txt` | `Beach\Beach.mp4`, `Beach\Beach.srt`, `Notes.v2\Notes.v2.txt` |
+| **One new folder** | Select those files in one directory and enter `Coastal trip` | All three move into `Coastal trip\` with their original filenames. |
+| **Extract files** | Select `Beach` containing `Beach.mp4` and `Extras\map.jpg` | `Beach.mp4` moves to the parent. The folder and `Extras\map.jpg` stay in place. |
 
-```powershell
-& .\Files2Folder.exe 'D:\Demo\A.mp4' 'D:\Demo\A.srt'
-```
+**Separate** works within each file’s original parent. Files with the same stem can share an existing ordinary directory. **One new folder** requires one parent and an unused folder name. Paths, reserved names, and empty names are rejected. Type the name and click **Preview** or press Enter. The app creates the folder only after confirmation.
 
-## Choose how to group files
+In **Extract files**, use **Choose folder…**, drop one or more folders, or use the folder command in Explorer. Review all direct files, including hidden files. Extraction never recurses or deletes folders. If multiple files would go to the same path, review which item is marked ready.
 
-In **Separate folders** mode, the app removes only the final extension to determine the folder name. Files with the same base name in the same directory share a folder, as in the video and subtitle example above. Files from different directories stay under their respective parents. The app can reuse an existing ordinary folder. It skips an extensionless file because that file already occupies the proposed folder name.
+### Folder naming rules
 
-**One new folder** takes files from a single parent directory, including files without extensions. Enter one folder name, such as `Coastal trip`. You can choose this mode before dropping files or switch to it from the Explorer preview. The Explorer command keeps its original name in both modes.
+In **Separate**, the rule applies only to the folder name. The original file and extension stay unchanged.
 
-The app creates the folder only after confirmation. It rejects the entire group if the files come from different parent directories or the folder name is already in use. Empty names, path separators, and reserved Windows names are invalid. If the new folder gets replaced or the drive cannot identify it reliably, the app skips any moves it cannot verify.
+| Rule | Example |
+|---|---|
+| **File stem** | Remove only the final extension. `Notes.v2.txt` goes into `Notes.v2\`. |
+| **Sidecars** | Select `Film.v2.mp4` with `Film.v2.zh.srt` or `Film.v2.cover.jpg` to put them in `Film.v2\`. The longest matching selected video stem in the same folder wins. Other files use their own stem. |
+| **Prefix** | Enter `_` to group `Trip_01.jpg` and `Trip_02.jpg` under `Trip\`. |
+| **Remove text** | Enter `[4K]` to put `Film [4K].mp4` into `Film\`. |
+| **Regex match** | Enter `^[A-Z]+-\d+` to put `ABC-123 trailer.mp4` into `ABC-123\`. The first match supplies the folder name. |
+
+Prefix, literal removal, and regex rules skip unmatched files. Rule text is limited to 255 UTF-16 code units. Regex uses the .NET non-backtracking engine with a timeout. Invalid results are skipped. The app never searches for unselected sidecars.
+
+## Undo the last move
+
+Click **Undo last…**, review the restore paths, then click **Restore**. A restore requires an unused original path, matching file and folder IDs, and unchanged file metadata. The check uses size and timestamps, including change time, without downloading files to hash them. If the drive cannot provide reliable identity data, the app skips that item.
+
+- The app saves only successful moves from the latest completed or cancelled batch. A new batch with successful moves replaces the previous record. A forced shutdown may prevent saving.
+- A partial undo keeps outstanding items for another attempt. Empty folders remain in place. Undo does not provide a redo operation.
+- By default, Windows protects the record for the current user at `%LOCALAPPDATA%\Files2FolderEnhanced.Portable\last-move.dat`. Turn off **Keep the last move for undo** in Settings to clear the record and stop saving it. Back up important files before organizing them.
 
 ## CloudDrive2 and network drives
 
-**Pacing** controls the delay between files during both preview and execution. The default setting is **Auto**, with **1.0 second** between files. You can enter a value from **0.1 to 60.0 seconds**.
+Set **Check (s)** and **Move (s)** separately from **0.1 to 60.0 seconds**. Both default to 1.0 second. Upgrading from 0.3.0 preserves the previous interval for both phases.
 
 | Setting | Behavior |
 |---|---|
-| **Auto** | Checks only the drives in your selection. If any is a mapped network drive or has a volume label or file system name containing `CloudDrive` or `Cloud Drive`, the delay applies to the entire batch. Other local drives get no added delay when selected on their own. |
-| **Always** | Applies the delay on every drive. Use this if the mount looks like a local disk, has a custom label, or does not expose its volume information. |
-| **Off** | Processes files sequentially without adding a delay. |
+| **Auto** | Apply pacing to mapped network drives and volumes whose label or file system name contains `CloudDrive` or `Cloud Drive`. |
+| **Always** | Apply the delay even if a mount looks like a local disk or its volume information is unavailable. |
+| **Off** | Process files sequentially with no added delay. |
 
-**If your mount may go undetected, open the app and choose Always before using the Explorer command.** Explorer starts the preview immediately. A change made after preview applies to the upcoming move and future batches.
+**If your mount may go undetected, set Always before selecting files.** In **Settings → Drive pacing**, select a drive letter and enable **Override defaults**. Overrides follow the letter, so check them after remapping a drive. Mixed selections use the longest enabled interval per phase. Windows of this app queue tasks that share a drive letter within a Windows session.
 
-The first file in each phase starts immediately. With 10 eligible files and one second between them, preview and execution each add about 9 seconds of waiting. Items already marked as skipped add no delay during execution.
+The first item starts immediately. With 10 eligible files and one second between them, each phase adds about 9 seconds of waiting. You can also rest after a set number of items in paced batches. Set that number to 0 to disable rests. Time remaining is an estimate.
 
-A single move can involve several file system calls. The mount driver controls the requests sent to the provider, so pacing cannot guarantee that you will avoid service limits. Start with a few disposable files and avoid running multiple batches at once.
+By default, the app pauses before the next item after three consecutive failures or a recognized disconnect error. Check the drive before resuming. Failed items are not retried automatically. Disable automatic preview if you want to choose the mode before the first check in Explorer.
 
-The app saves `PaceMode` and `IntervalMs` under `HKCU\Software\Files2FolderEnhanced.Portable`. Both launch methods share these settings. The app warns you if it cannot save them. These values contain no file paths.
+![Dark settings window with separate preview and move delays for a drive](settings-en.png)
 
-## Optional Explorer integration
+A single file may involve several calls. The mount driver controls the requests sent to the provider. Pacing cannot guarantee that you will avoid rate limits. Start with a few disposable samples. The app does not use cloud APIs, read cookies, or upload paths.
 
-The command appears in the classic **Show more options** menu for the current Windows user. Keep the extracted folder in place while the command is registered. Opening files through Explorer or passing paths directly skips the setup prompt. The app remembers your first-launch choice in `MenuPromptSeen` under the same registry key as the pacing settings.
+## Explorer, command line, and removal
 
-If another tool already provides the same menu title, choose **No** and use the standalone app to avoid duplicate entries. The app refuses to overwrite a registration owned by another copy.
+Under **Settings**, choose the display language and a light, dark, or system theme. File and folder commands can be registered independently for the current Windows user.
 
-To register the command from a script, run these commands in a regular **64-bit PowerShell** session from the extracted folder.
+- For files, use **Show more options → Move Each File to Its Own Folder**. Switch to **One new folder** in the preview to combine them.
+- For folders, enable **Settings → Folder menu…**, then use **Show more options → Move Files to Parent Folder**.
+- Keep the app folder in place while registered. If another copy owns an entry, unregister it from its original location first. If two tools have identical menu titles, use the standalone app until you identify the correct one.
+
+PowerShell accepts full paths. Both commands still require confirmation. For large selections, use Explorer to avoid command-line length limits.
+
+```powershell
+& .\Files2Folder.exe 'D:\Demo\A.mp4' 'D:\Demo\A.srt'
+& .\Files2Folder.exe --extract 'D:\Demo\A' 'D:\Demo\B'
+```
+
+Alternatively, run the menu script from the extracted folder in regular 64-bit PowerShell.
 
 ```powershell
 .\Classic.ps1 Install
 .\Classic.ps1 Status
+.\Classic.ps1 Install -Folders
+.\Classic.ps1 Status -Folders
 ```
 
-Check that `Server` points to this copy of `Shell.dll` and `Handler` is `{89431C81-7C4E-4160-9533-F81560C06392}`. The full selection should appear in one preview window. Cancel if any files are missing or unexpected.
+Check that `Server` points to the local `Shell.dll`. The file handler is `{89431C81-7C4E-4160-9533-F81560C06392}`. The folder handler is `{629FFEF1-021E-44EE-8D4E-11165829A870}`.
 
-### Remove the command or upgrade
-
-Open the app in its original folder, click **Explorer menu…**, and confirm removal. Close the app before moving or deleting its folder. If you have version 0.1.0, use the following commands from the old folder. Check that both `Server` and `Handler` are empty before registering the new copy.
+To uninstall or upgrade, remove the enabled entries under **Settings → File menu…** and **Folder menu…** in the original copy. You can also use the commands below. Versions before 0.4.0 have only the file command.
 
 ```powershell
 .\Classic.ps1 Uninstall
+.\Classic.ps1 Uninstall -Folders
 .\Classic.ps1 Status
+.\Classic.ps1 Status -Folders
 ```
 
-If Explorer still holds the DLL open, wait until your next Windows sign-out. Removing the command preserves your files, completed moves, and preferences.
+Once the entries are empty, close the app and move or delete its folder. If Explorer holds the DLL open, wait until you next sign out of Windows. Removing menu entries leaves files, completed moves, local history, and preferences intact. Settings live under `HKCU\Software\Files2FolderEnhanced.Portable`.
 
 ## Safety and limitations
 
-- Use absolute paths with a drive letter. UNC, device, and relative paths are unsupported. The file core handles long paths, though file pickers and drivers may impose their own limits.
-- The app skips duplicate inputs, directories, invalid names, and unsafe reparse points. It rechecks source identity, size, timestamps, and directories before moving a file. If the destination file already exists, both files stay in place.
-- Moves use a native Windows rename on the same volume with overwrite disabled. If the driver rejects it, the app reports the error. It never falls back to copying and deleting the source. A failed move may leave an empty folder.
-- Results are available in the current window. Back up important files before organizing them. This version does not support undo or extracting files from subfolders.
-- Version 0.3.0 passed file-core and isolated Shell tests with 50, 100, and 500 files. A three-file Explorer test used a dedicated test command in 0.1.0. Large selections in Explorer, insufficient permissions, real CloudDrive2 mounts, disconnects, and the modern Windows 11 top-level menu still need hands-on verification.
-- The app does not call cloud storage APIs, upload paths, or read cookies. The experimental MSIX files ship only with the source code. Keep Windows security settings enabled.
+- Use absolute paths with a drive letter. UNC, device, and relative paths are unsupported. File pickers and drivers may have their own path length limits.
+- The app rejects unsafe reparse points and skips duplicate paths and conflicts. In the default mode, a file without an extension occupies its own proposed folder name and is skipped. It can still be grouped under **One new folder**.
+- Moves use a native same-volume rename with overwrite disabled. If the driver rejects the move, the app reports it and leaves the source intact. No copy-and-delete fallback is used. An empty folder may remain.
+- The portable and Lite builds use the classic menu. File and folder selections were tested with an isolated Shell host. Real Explorer integration in this version, actual CloudDrive2 behavior, disconnections, and the modern top-level menu still need hands-on verification. The source includes an experimental MSIX manifest. Keep Windows security settings enabled.
 
 ## Build and test
 
-On Windows 11 x64, install PowerShell 7.4 or later, .NET SDK 9.0.318, Visual Studio 2022 with **Desktop development with C++**, and the Windows SDK. The tested toolchain used MSVC 14.44.35207 and Windows SDK 10.0.26100.0. The app targets .NET 8 and bundles runtime 8.0.31. The first restore needs access to the required NuGet packages or a local cache.
+Use Windows 11 x64, 64-bit PowerShell 7.4 or later, .NET SDK 9.0.318, Visual Studio 2022 with **Desktop development with C++**, and the Windows SDK. The tested toolchain uses MSVC 14.44.35207 and Windows SDK 10.0.26100.0. The app targets .NET 8. The first restore needs NuGet access or the matching cached packages.
 
 Run the release script from a clean source directory.
 
@@ -108,17 +135,24 @@ Run the release script from a clean source directory.
 pwsh -NoProfile -File .\Release.ps1
 ```
 
-The script stages a source snapshot under `artifacts\build-*`, builds the native DLL and self-contained app, extracts the portable ZIP, and tests the packaged `Core.dll` and `Shell.dll`. It does not register the Explorer menu. The two ZIPs, SHA-256 manifest, and two test logs appear in `artifacts\release\0.3.0`. Use a fresh source directory for a repeat build to avoid overwriting a previous release.
+The script stages the source, builds the native extension and both apps, compares the packaged components, and runs regression checks without registering Explorer commands. It writes three ZIPs, a SHA-256 manifest, and logs to `artifacts\release\0.4.0`. Use a fresh source directory for repeat builds.
 
-Run `dotnet run --project tests -c Release` for the core and layout checks. To test directory junctions, use a local file system that supports them. Set `$app` to the extracted application folder, then run these commands from the source root.
+```powershell
+dotnet run --project tests -c Release
+# Optional real-time pacing and undo test with 500 temporary files, about 20 minutes
+dotnet run --project tests -c Release -- --paced
+```
+
+For the junction and access checks, set `$app` to the extracted application folder. Use a local NTFS volume with permission to create junctions and set access rules on new test directories. The access test temporarily denies subfolder creation in its own test directory and restores the original permissions.
 
 ```powershell
 $work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 .\tests\Junction.ps1 -Core (Join-Path $app 'Core.dll') -Work $work.FullName
+.\tests\Access.ps1 -Core (Join-Path $app 'Core.dll') -Work $work.FullName
 ```
 
-The file core is in `src/Core`, the WinForms interface in `src/App`, the native `IExplorerCommand` in `shell`, and the registration scripts and experimental package manifest in `package`. See the [test report](ACCEPTANCE.md) and [changelog](CHANGELOG.md) in Chinese.
+The file core lives in `src/Core`, the WinForms interface in `src/App`, the C++ Explorer extension in `shell`, and the registration and packaging scripts in `package`. See the [test report](ACCEPTANCE.md) and [changelog](CHANGELOG.md) in Chinese.
 
 ## License
 
-The project source is available under the [MIT License](LICENSE). The portable package includes .NET licenses and third-party notices in `licenses`.
+The project uses the [MIT License](LICENSE). The `licenses` folder in both packages contains .NET licenses and third-party notices.
