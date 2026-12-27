@@ -9,7 +9,7 @@ $out = Join-Path $PSScriptRoot "artifacts\release\$version"
 $work = Join-Path $PSScriptRoot ('artifacts\build-' + [guid]::NewGuid().ToString('N'))
 $source = (New-Item -ItemType Directory -Path "$work\source").FullName
 $app = "$work\portable"
-$docs = 'README.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','preview.png'
+$docs = 'README.md','README.zh-CN.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','preview.png','preview-en.png'
 
 function New-ReleaseZip($folder, $path) {
     $zip = [IO.Compression.ZipFile]::Open($path, 'Create')
