@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+ xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ IgnorableNamespaces="uap desktop4 com rescap">
+ <Identity Name="Files2FolderEnhanced.Local" Publisher="CN=Files2Folder Enhanced" Version="0.3.0.0" ProcessorArchitecture="x64"/>
+ <Properties>
+  <DisplayName>Files2Folder Enhanced</DisplayName>
+  <PublisherDisplayName>Files2Folder Enhanced</PublisherDisplayName>
+  <Logo>Logo50.png</Logo>
+ </Properties>
+ <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
+ <Resources><Resource Language="zh-CN"/><Resource Language="en-US"/></Resources>
+ <Applications>
+  <Application Id="Files2Folder" Executable="Files2Folder.exe" EntryPoint="Windows.FullTrustApplication">
+   <uap:VisualElements DisplayName="Files2Folder Enhanced" Description="Files2Folder Enhanced"
+    Square150x150Logo="Logo150.png" Square44x44Logo="Logo44.png" BackgroundColor="transparent"/>
+   <Extensions>
+    <com:Extension Category="windows.comServer">
+     <com:ComServer>
+      <com:SurrogateServer AppId="89431C81-7C4E-4160-9533-F81560C06392" DisplayName="Files2Folder Enhanced">
+       <com:Class Id="89431C81-7C4E-4160-9533-F81560C06392" Path="Shell.dll" ThreadingModel="STA"/>
+      </com:SurrogateServer>
+     </com:ComServer>
+    </com:Extension>
+    <desktop4:Extension Category="windows.fileExplorerContextMenus">
+     <desktop4:FileExplorerContextMenus>
+      <desktop4:ItemType Type="*">
+       <desktop4:Verb Id="MoveEach" Clsid="89431C81-7C4E-4160-9533-F81560C06392"/>
+      </desktop4:ItemType>
+     </desktop4:FileExplorerContextMenus>
+    </desktop4:Extension>
+   </Extensions>
+  </Application>
+ </Applications>
+ <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+</Package>
