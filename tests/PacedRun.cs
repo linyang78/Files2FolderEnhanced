@@ -25,7 +25,11 @@ static class PacedRun
             IReadOnlyList<Item> Run(string label, int ms, int every,
                 Func<int, BatchControl, Action<int>, IReadOnlyList<Item>> action)
             {
-                var control = new BatchControl { RestEvery = every, RestMs = 15000, FailureLimit = 3, PauseOnDisconnect = true };
+                var control = new BatchControl
+                {
+                    RestEvery = every, RestMs = 15000, FailureLimit = 3, PauseOnDisconnect = true,
+                    Filter = label == "preview" ? new FileFilter { Extensions = "txt", Keywords = "旅行", MinBytes = 1 } : FileFilter.All
+                };
                 var clock = Stopwatch.StartNew();
                 long last = 0, min = long.MaxValue;
                 int rests = 0, completed = 0;
@@ -57,22 +61,34 @@ static class PacedRun
                 return result;
             }
 
-            var preview = Run("preview", 200, 30, (ms, c, p) => Moves.Preview(paths, token, p, ms, c));
-            if (preview.Any(i => i.State != State.Ready) || Directory.GetDirectories(root).Length != 0 ||
+            NamingStep[] recipe = [new(NamingRule.RemoveText, ".v2"), new(NamingRule.Prepend, "相册 ")];
+            var preview = Run("preview", 200, 30, (ms, c, p) => Moves.PreviewSteps(paths, recipe, token, p, ms, c));
+            if (preview.Any(i => i.State != State.Ready) ||
+                preview[0].Destination != At(@"相册 旅行 Day [001]\旅行 Day [001].v2.txt") || Directory.GetDirectories(root).Length != 0 ||
                 original.Any(x => Hash(x.Key) != x.Value)) throw new Exception("Preview side effect");
-            var moved = Run("move", 1000, 30, (ms, c, p) => Moves.Execute(preview, token, p, ms, c));
+            using var user = MenuChecks.OpenPrivate(temp.FullName);
+            var log = new History.Checkpoints(store, user, true, MoveKind.Separate);
+            var moved = Run("move", 1000, 30, (ms, c, p) => Moves.Execute(preview, token, n =>
+            {
+                p(n);
+                if (n < count) log.Add(c.ResultAt(n - 1)!.Receipt!);
+            }, ms, c));
             if (moved.Any(i => i.State != State.Moved || Hash(i.Destination) != original[i.Source] || File.Exists(i.Source)) ||
                 Total() != count + 1 || Hash(At("leave-me.txt")) != original[At("leave-me.txt")]) throw new Exception("Move failed");
-            store.SaveResults(moved, null);
+            if (store.Load() is not { Interrupted: true, Records.Length: count - 1 })
+                throw new Exception("Incomplete checkpoints");
+            store.SaveResults(moved, null, user, log);
             var past = store.Load()!;
-            if (past.Records.Length != count) throw new Exception("Incomplete undo records");
+            if (past.Interrupted || past.Records.Length != count || store.Search("相册").Entries.Single().Id != past.Id)
+                throw new Exception("Incomplete undo records");
             var back = Run("undo-preview", 100, 0, (ms, c, p) => Moves.PreviewUndo(past.Records, token, p, ms, c));
             if (back.Any(i => i.State != State.Ready)) throw new Exception("Undo unavailable");
             var restored = Run("undo", 100, 0, (ms, c, p) => Moves.Execute(back, token, p, ms, c));
             store.SaveResults(restored, past);
-            if (store.Exists || restored.Any(i => i.State != State.Moved) || Total() != count + 1 ||
+            if (store.Exists || store.Search("").Entries.Single() is not { Pending: 0, Restored: count } ||
+                restored.Any(i => i.State != State.Moved) || Total() != count + 1 ||
                 original.Any(x => Hash(x.Key) != x.Value)) throw new Exception("Undo failed");
-            Console.WriteLine("PASS 501 paths and SHA-256 hashes restored, unselected file preserved, history cleared");
+            Console.WriteLine("PASS 501 paths and SHA-256 hashes restored, unselected file preserved, batch marked restored");
         }
         finally { temp.Delete(true); }
     }

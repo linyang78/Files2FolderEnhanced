@@ -12,7 +12,7 @@ $source = (New-Item -ItemType Directory -Path "$work\source").FullName
 $app = "$work\portable"
 $lite = "$work\lite"
 $runtimeVersion = '10.0.16'
-$docs = 'README.md','README.zh-CN.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','preview.png','preview-en.png',
+$docs = 'README.md','README.zh-CN.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','example-rules.json','preview.png','preview-en.png',
     'settings.png','settings-en.png'
 
 function New-ReleaseZip($folder, $path) {

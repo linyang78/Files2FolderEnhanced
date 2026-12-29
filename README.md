@@ -2,32 +2,32 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**Windows 11 x64 · 1.0.0 · [MIT License](LICENSE)**
+**Windows 11 x64 · 1.1.0 · [MIT License](LICENSE)**
 
 Organize selected files in File Explorer. Move each file into its own folder, collect a batch in one new folder, or move files up one level. Preview the exact destinations, uncheck anything you want to leave behind, and confirm once. Existing files are never overwritten.
 
-[Download the portable ZIP](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v1.0.0/Files2FolderEnhanced-1.0.0-win-x64.zip) · [Download the Lite ZIP](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v1.0.0/Files2FolderEnhanced-1.0.0-win-x64-lite.zip) · [Release notes and SHA-256 checksums](https://github.com/linyang78/Files2FolderEnhanced/releases/tag/v1.0.0)
+[Download the portable ZIP](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v1.1.0/Files2FolderEnhanced-1.1.0-win-x64.zip) · [Download the Lite ZIP](https://github.com/linyang78/Files2FolderEnhanced/releases/download/v1.1.0/Files2FolderEnhanced-1.1.0-win-x64-lite.zip) · [Release notes and SHA-256 checksums](https://github.com/linyang78/Files2FolderEnhanced/releases/tag/v1.1.0)
 
 | Package | Choose it if… |
 |---|---|
 | **Portable** | You want to extract and run the app. It includes the x64 .NET 10.0.16 runtime. |
 | **Lite** | You already have the x64 .NET 10 Desktop Runtime 10.0.16 or a later 10.0 patch. The features are the same. |
 
-**Upgrading from 0.4.0?** Unregister the old copy’s menus before moving it. Lite now needs .NET 10. The portable ZIP includes it. Keep the original app folder until the [upgrade steps](#explorer-command-line-and-removal) are complete.
+**Upgrading?** Unregister the old copy’s menus before moving its directory. The previous undo record remains readable. See the [upgrade steps](#explorer-command-line-and-removal).
 
-![Preview of six files selected for a move into one new folder named Coastal trip](preview-en.png)
+![Earlier preview of six files selected for a move into one new folder named Coastal trip](preview-en.png)
 
 <a name="english-quick-start"></a>
 
 ## Quick start
 
-1. Download a ZIP above. The packages are unsigned. In PowerShell, compare `Get-FileHash .\Files2FolderEnhanced-1.0.0-win-x64.zip -Algorithm SHA256` with the matching entry in `SHA256SUMS.txt`. Use the Lite filename if you chose Lite.
+1. Download a ZIP above. The packages are unsigned. In PowerShell, compare `Get-FileHash .\Files2FolderEnhanced-1.1.0-win-x64.zip -Algorithm SHA256` with the matching entry in `SHA256SUMS.txt`. Use the Lite filename if you chose Lite.
 2. Extract the **entire ZIP** into a local folder that only you can modify. Run **Files2Folder.exe**. No administrator privileges, account, or background service are required.
 3. On first launch, choose **Yes** to add the classic Explorer command for files or **No** to skip it. Both commands are available under **Settings → Explorer**. You can also drag items into the app.
 4. Choose a mode. Check the paths, status, and number of selected files. Hover for a full path or press Ctrl+C to copy the selected rows. Press Space to toggle multiple highlighted rows.
 5. Click **Confirm move**. You can pause, resume, or cancel between items. The current file system call may need to return first. Completed moves stay in place.
 
-Filters change the view only. Click **Show all** to return to the complete list before confirming. Editing a rule or folder name invalidates the previous preview. Exclusions stay with the same selection.
+The **status filter** above the grid changes the view only. File filters in **Rules & filters** determine which files can move. Click **Show all** to return to the complete list before confirming. Editing a rule or folder name invalidates the previous preview. Exclusions stay with the same selection.
 
 ## Choose a mode
 
@@ -55,20 +55,54 @@ In **Separate**, the rule applies only to the folder name. The original file and
 
 Prefix, literal removal, and regex rules skip unmatched files. Rule text is limited to 255 UTF-16 code units. Regex uses the .NET non-backtracking engine with a timeout. Invalid results are skipped. The app never searches for unselected sidecars.
 
+## Rules and file filters
+
+Open **Rules & filters…** in the main window. Choose **Films and sidecars**, **Subtitles**, **Pictures** or **Documents**, or start with **New**. Click **Apply to window** to review the destinations. With automatic preview disabled, click **Preview**. A move always requires a separate confirmation.
+
+- **Separate** runs up to 12 naming steps in order. Start from the file stem, a selected video’s stem (**Sidecars**), or a **Fixed folder name**. Then take text before a delimiter, remove literal text, extract a regex match, or add a prefix or suffix. An unmatched step skips the file. Move steps up or down to change the order.
+- **One new folder** and **Extract files** use only the file filters. Their destinations still follow the selected mode.
+- **Reset rules** returns to quick naming and removes the active file filters. A saved rule stays in the library. The next window starts with the standard settings.
+
+### Choose which files move
+
+| Field | How it works |
+|---|---|
+| Extension | Enter final extensions such as `mp4, .mkv, *.srt`. Use `-` for a file with no extension. |
+| Keywords | Search the full filename, including the extension. Extension and keyword matching ignore case. |
+| Name regex | Match the full filename with a .NET non-backtracking regex. Use `(?i)` for case-insensitive matching. |
+| Size | Optional minimum and maximum in B, KiB, MiB or GiB. Fractional values round to the nearest byte. |
+| Modified | Check either or both date boxes. The range includes both days in local time. |
+
+Leave fields blank for no restriction. Separate extensions and keywords with commas or semicolons. Within each list, any term can match. All active inclusion fields must match, and exclusions win. **Filtered out** shows skipped rows and their reasons. Filename filters run before file metadata checks. Size and date filters reuse the metadata the preview already reads.
+
+### Save and share rules
+
+**Save rule** stores the current steps and filters. Select an existing saved rule to edit it, or change the name and use **Save copy**. Saving, deleting and importing change the local library immediately. Windows protects up to 64 saved rules for the current user in the `SavedRules` registry value under the app’s settings key.
+
+**Import…** accepts a version 1 JSON file. A duplicate name or invalid rule rejects the entire import. Importing never moves files. **Export…** writes readable JSON to a new file. Choose the current rule or all saved rules in the file type list. The file and library limit is 512 KiB each. Exports contain rule names, steps and filters. Review any personal text in them before sharing.
+
+Try [example-rules.json](example-rules.json) from either download. In **Separate**, the three examples give these results.
+
+| Rule | Selected input | Result |
+|---|---|---|
+| Film ID | `AB-123.v2.mp4`, `AB-123.v2.zh.srt`, `AB-123 trailer.mp4` | The first two go to `Film AB-123`. The trailer stays put. |
+| Photo albums | `Trip_01.jpg`, `Trip_thumb.jpg` | Only the nonempty main photo goes to `Trip Album`. |
+| Reports | `Annual Report.pdf`, `Report draft.docx` | A matching report up to 100 MiB goes to `Reports`. Drafts stay put. |
+
 ## Check a completed move
 
 After a move, click **Check locations** in the unfiltered results. The app checks that each source path is vacant, the destination folder still matches, and a regular file of the expected size is present. It also checks file identity on drives with stable IDs. The check reads metadata, moves nothing, and preserves undo history.
 
 **On CloudFS, wait for sync before checking.** The driver can accept a move and later change the file ID or the visible paths. Submitted moves appear under **Needs review**. A match describes what Windows sees at that moment. Only the provider can confirm server-side sync. If an item still needs review, inspect both paths before taking further action. Automatic undo is disabled for these files.
 
-## Undo the last move
+## History and selective undo
 
-Click **Undo last…**, review the restore paths, then click **Restore**. A restore requires an unused original path, matching file and folder IDs, and unchanged file metadata. The check uses size and timestamps, including change time, without downloading files to hash them. If the drive cannot provide reliable identity data, the app skips that item.
+Open **History…** and search by filename, original or destination path, or a local date such as `2026-12-29`. Press Enter to refresh. Select a batch, then use Ctrl or Shift to highlight the files you want to restore. With no detail rows selected, **Preview undo** includes all eligible rows shown for that batch. Review the count and paths, uncheck anything you want to leave in place, then click **Restore**. **Undo last…** opens the newest batch with outstanding moves.
 
-- Only the latest batch is retained. Once a new batch saves a successful move, it replaces the previous record. Resolve any outstanding undo first.
-- A running batch saves encrypted checkpoints. If the process stops unexpectedly, **Undo last…** can show the entries that reached disk. Review the incomplete-batch warning and check any remaining paths yourself. The latest moves may be missing. Use 1.0.0 or later to open an incomplete record.
-- A partial undo keeps outstanding items for another attempt. Empty folders remain in place. Undo does not provide a redo operation.
-- By default, Windows protects the record for the current user at `%LOCALAPPDATA%\Files2FolderEnhanced.Portable\last-move.dat`. Turn off **Keep the last move for undo** in Settings to clear the record and stop saving it. Back up important files before organizing them.
+- The app records successful moves. It retains the latest 20 completed batches, including restored batches. Incomplete records are kept separately. An in-progress batch saves encrypted checkpoints. After an unexpected exit, check for moves that did not reach the last checkpoint.
+- Restore requires a vacant original path, matching file and folder identities, and unchanged metadata including the change time. Unverifiable items need manual review. Partial restores keep the remaining entries. Empty folders stay in place.
+- **Forget batch** removes the entire selected batch even with a search active. **Clear history** and disabling history in Settings clear all saved batches. These actions leave your files and saved rules intact.
+- Windows encrypts the records for the current user under `%LOCALAPPDATA%\Files2FolderEnhanced.Portable`. Version 1.1 can read the legacy `last-move.dat` including interrupted 1.0 batches. Earlier versions cannot browse the new per-batch records. Back up important files first.
 
 ## CloudDrive2 and network drives
 
@@ -86,7 +120,7 @@ The first item starts immediately. With 10 eligible files and one second between
 
 By default, the app pauses before the next item after three consecutive failures or a recognized disconnect error. Check the drive before resuming. Failed items are not retried automatically. Disable automatic preview if you want to choose the mode before the first check in Explorer.
 
-![Dark settings window with separate preview and move delays for a drive](settings-en.png)
+![Earlier dark settings window with separate preview and move delays for a drive](settings-en.png)
 
 A single file may involve several calls. The mount driver controls the requests sent to the provider. Pacing cannot guarantee that you will avoid rate limits. Start with a few disposable samples. The app does not use cloud APIs, read cookies, or upload paths.
 
@@ -133,7 +167,7 @@ Once the entries are empty, close the app and move or delete its folder. If Expl
 - The app rejects unsafe reparse points and skips duplicate paths and conflicts. In the default mode, a file without an extension occupies its own proposed folder name and is skipped. It can still be grouped under **One new folder**.
 - Moves use a native same-volume rename with overwrite disabled. If the driver rejects the move, the app reports it and leaves the source intact. No copy-and-delete fallback is used. An empty folder may remain.
 - The Explorer extension sends the entire selection to one process. It rejects selections over 100,000 items, paths over 32,767 UTF-16 code units, or a total payload over 64 MiB. Split a large selection into smaller batches.
-- Portable and Lite use **Show more options**. On Windows 11, two temporary classic commands were tested in Explorer with three files and two folders. Large selections were checked in an isolated Shell host. Small moves were also checked on a real CloudFS mount. Other drivers, disconnect recovery, and the modern top-level menu still need hands-on testing.
+- Portable and Lite use **Show more options**. During 1.0 development, two temporary classic commands were tested in Explorer with three files and two folders. Large selections were checked in an isolated Shell host. Small moves were checked on a real CloudFS mount during 1.0 development. The new 1.1 interface, live mounts, disconnect recovery, and the modern top-level menu still need hands-on testing.
 
 ## Build and test
 
@@ -145,7 +179,7 @@ Run the release script from a clean source directory.
 pwsh -NoProfile -File .\Release.ps1
 ```
 
-The script stages the source, builds the native extension and both apps, compares the packaged components, and runs regression checks without registering Explorer commands. It writes three ZIPs, a SHA-256 manifest, and logs to `artifacts\release\1.0.0`. Use a fresh source directory for repeat builds. For a build without window interaction or layout tests, add `-Headless` to the release command. The test log records this choice.
+The script stages the source, builds the native extension and both apps, compares the packaged components, and runs regression checks without registering Explorer commands. It writes three ZIPs, a SHA-256 manifest, and logs to `artifacts\release\1.1.0`. Use a fresh source directory for repeat builds. For a build without window interaction or layout tests, add `-Headless` to the release command. The test log records this choice.
 
 ```powershell
 dotnet run --project tests -c Release

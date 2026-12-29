@@ -6,13 +6,18 @@
     <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../example-rules.json" Link="example-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../src/App/MainForm.cs" Link="MainForm.cs" />
     <Compile Include="../src/App/MainForm.Layout.cs" Link="MainForm.Layout.cs" />
     <Compile Include="../src/App/MainForm.Settings.cs" Link="MainForm.Settings.cs" />
+    <Compile Include="../src/App/MainForm.History.cs" Link="MainForm.History.cs" />
+    <Compile Include="../src/App/MainForm.Rules.cs" Link="MainForm.Rules.cs" />
     <Compile Include="../src/App/MainForm.List.cs" Link="MainForm.List.cs" />
     <Compile Include="../src/App/ClassicMenu.cs" Link="ClassicMenu.cs" />
     <Compile Include="../src/App/Pacing.cs" Link="Pacing.cs" />
     <Compile Include="../src/App/History.cs" Link="History.cs" />
+    <Compile Include="../src/App/LocalData.cs" Link="LocalData.cs" />
+    <Compile Include="../src/App/RuleLibrary.cs" Link="RuleLibrary.cs" />
     <Compile Include="../src/App/DriveLease.cs" Link="DriveLease.cs" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../src/Core/Core.csproj" /></ItemGroup>

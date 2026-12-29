@@ -19,6 +19,8 @@ ShellChecks.CheckInvalidInput();
 BatchChecks.Test();
 UndoChecks.Test();
 HistoryChecks.Test();
+BatchHistoryChecks.Test();
+RuleChecks.Test();
 
 static void Expect(bool ok, string message)
 {

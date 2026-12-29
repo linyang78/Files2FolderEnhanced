@@ -12,6 +12,8 @@ internal sealed partial class MainForm
     {
         language = preferences.Language;
         options.Text = T("设置…", "Settings…");
+        browseHistory.Text = T("操作历史…", "History…");
+        resetRules.Text = T("重置规则", "Reset rules");
         separate.Text = T("分别归类", "Separate");
         merge.Text = T("合并归入新文件夹", "One new folder");
         extract.Text = T("提取到上一级", "Extract files");
@@ -45,7 +47,8 @@ internal sealed partial class MainForm
         naming.SelectedIndex = rule;
         filter.Items.Clear();
         filter.Items.AddRange([T("全部", "All items"), T("可处理 / 成功", "Ready / Done"), T("跳过", "Skipped"),
-            T("失败", "Failed"), T("未选 / 取消", "Excluded / Cancelled"), T("待核查", "Needs review")]);
+            T("失败", "Failed"), T("未选 / 取消", "Excluded / Cancelled"), T("待核查", "Needs review"),
+            T("筛选排除", "Filtered out")]);
         filter.SelectedIndex = 0;
         changing = false;
     }
@@ -78,6 +81,7 @@ internal sealed partial class MainForm
                 2 => plan[i].State == State.Skipped,
                 3 => plan[i].State == State.Failed,
                 5 => NeedsReview(plan[i]),
+                6 => plan[i].FilteredOut,
                 _ => plan[i].State == State.Ready && excluded.Contains(plan[i].Source) || plan[i].Excluded || plan[i].State == State.Cancelled
             }).ToArray();
         grid.RowCount = filtered?.Length ?? plan.Count;
@@ -153,9 +157,17 @@ internal sealed partial class MainForm
         if (restoring) undoNote.Text = undoBatch!.Interrupted
             ? T("检测到未完成的记录。请核对已保存的项目，未记录的移动需手动检查。",
                 "Incomplete batch. Review saved entries and check unsaved moves manually.")
-            : T($"上次移动于 {undoBatch.SavedAt:g}，仅恢复确认未改变的文件。", $"Last move: {undoBatch.SavedAt:g}. Only unchanged files can be restored.");
+            : T($"移动于 {undoBatch.SavedAt.ToLocalTime():g}，仅恢复确认未改变的文件。", $"Moved {undoBatch.SavedAt.ToLocalTime():g}. Only unchanged files can be restored.");
         folderName.Visible = together;
-        naming.Visible = separate.Checked && !restoring;
+        ruleTools.Visible = !restoring;
+        resetRules.Visible = ruleSet != null;
+        bool activeFilter = ruleSet != null && ruleSet.Filter != FileFilter.All;
+        editRules.Text = activeFilter ? T("筛选已启用…", "Filters on…") :
+            ruleSet != null && separate.Checked ? T("组合规则…", "Edit rules…") : T("规则与筛选…", "Rules && filters…");
+        PaintButton(editRules, activeFilter || ruleSet != null && separate.Checked);
+        ruleTitle.Visible = ruleSet != null && separate.Checked && !restoring;
+        ruleTitle.Text = ruleSet?.Name ?? "";
+        naming.Visible = ruleSet == null && separate.Checked && !restoring;
         ruleText.Visible = NeedsText;
         ruleText.PlaceholderText = ruleText.AccessibleName = Rule switch
         {
@@ -165,7 +177,7 @@ internal sealed partial class MainForm
         };
         pick.Text = pulling ? T("选择文件夹…", "Choose folders…") : T("选择文件…", "Choose files…");
         choose.Text = pulling ? T("重选文件夹…", "Choose folders…") : T("重新选择…", "Choose files…");
-        recheck.Visible = !finished && hasFiles && (together || Rule != NamingRule.FileStem || plan.Count == 0);
+        recheck.Visible = !finished && hasFiles && (together || ruleSet != null || Rule != NamingRule.FileStem || plan.Count == 0);
         recheck.Enabled = (!together || !string.IsNullOrWhiteSpace(folderName.Text)) && (!NeedsText || ruleText.TextLength > 0);
         UpdateUndoButton();
         ShowPacing();
@@ -195,7 +207,15 @@ internal sealed partial class MainForm
         intro.Text = pulling ? T("拖入一个或多个文件夹", "Drop one or more folders here") : T("将文件拖到这里", "Drop files here");
         example.Text = together ? T(@"A.mp4 + B.txt   →   合集\", @"A.mp4 + B.txt   →   Collection\")
             : pulling ? @"A\A.mp4   →   A.mp4" : @"A.v2.mp4   →   A.v2\A.v2.mp4";
-        if (Rule != NamingRule.FileStem)
+        if (!restoring && ruleSet != null)
+        {
+            var prefix = hasFiles ? T($"已选 {selection.Length} 项    ", $"{selection.Length} selected    ") : "";
+            summary.Text = prefix + (separate.Checked
+                ? T($"应用组合规则 · {ruleSet.Name}", $"Using rules · {ruleSet.Name}")
+                : T("此模式只应用筛选条件，目标由当前模式决定。", "Only file filters apply in this mode."));
+            if (separate.Checked) example.Text = T("点击“重置规则”恢复快捷命名。", "Reset rules to use quick naming.");
+        }
+        else if (Rule != NamingRule.FileStem)
         {
             string description = Rule switch
             {

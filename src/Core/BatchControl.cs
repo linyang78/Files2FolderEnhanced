@@ -17,6 +17,7 @@ public sealed class BatchControl
     public int FailureLimit { get; init; }
     public bool PauseOnDisconnect { get; init; }
     public bool RecordUndo { get; init; } = true;
+    public FileFilter Filter { get; init; } = FileFilter.All;
     public PauseReason Reason => reason;
     public string CurrentFile => Path.GetFileName(currentFile);
     public int Attempts => Volatile.Read(ref attempts);

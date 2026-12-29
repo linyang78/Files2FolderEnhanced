@@ -36,7 +36,7 @@ static class LayoutChecks
                     foreach (Control control in row.Controls) control.Visible = true;
                 footer.Controls[0].Text = locale == "zh-CN" ? "继续" : "Resume";
                 footer.Controls[2].Text = locale == "zh-CN" ? "确认移动 100000 项" : "Confirm move (100000)";
-                grouping.Controls.OfType<Label>().Single().Visible = false;
+                foreach (var label in grouping.Controls.OfType<Label>()) label.Visible = false;
                 grouping.Controls.OfType<TextBox>().First().Visible = false;
                 foreach (var size in new[] { form.Size, form.MinimumSize })
                 {

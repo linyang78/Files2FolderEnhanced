@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "name": "Film ID · 影片编号",
+      "steps": [
+        { "rule": "Sidecars" },
+        { "rule": "Match", "text": "^[A-Za-z]{2,8}-[0-9]+" },
+        { "rule": "Prepend", "text": "Film " }
+      ],
+      "filter": {
+        "extensions": "mp4, mkv, mov, m4v, srt, ass, vtt, nfo, jpg, png",
+        "excludeKeywords": "sample, trailer, 样片, 预告"
+      }
+    },
+    {
+      "name": "Photo albums · 相册",
+      "steps": [
+        { "rule": "Prefix", "text": "_" },
+        { "rule": "Append", "text": " Album" }
+      ],
+      "filter": {
+        "extensions": "jpg, jpeg, png, heic, avif, webp",
+        "excludePattern": "(?i)_(thumb|preview)\\.",
+        "minBytes": 1
+      }
+    },
+    {
+      "name": "Reports · 报告",
+      "steps": [
+        { "rule": "FixedName", "text": "Reports" }
+      ],
+      "filter": {
+        "extensions": "pdf, docx, xlsx, pptx",
+        "keywords": "report, 报告",
+        "excludeKeywords": "draft, 草稿",
+        "maxBytes": 104857600
+      }
+    }
+  ]
+}

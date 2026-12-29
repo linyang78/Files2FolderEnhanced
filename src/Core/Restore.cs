@@ -89,9 +89,10 @@ public static partial class Moves
                 try
                 {
                     CheckPath(item.Source);
-                    if (seen.Contains(item.Destination))
+                    if (batch.FilterByName(item.Source) is { } filtered) plan[i] = filtered;
+                    else if (seen.Contains(item.Destination))
                         throw new Skip("Another file has this destination / 选区内有同名目标");
-                    plan[i] = batch.Process(item, false);
+                    else plan[i] = batch.Process(item, false);
                     if (plan[i].State == State.Ready) seen.Add(item.Destination);
                 }
                 catch (Exception ex) when (Expected(ex)) { plan[i] = Error(item, ex); }

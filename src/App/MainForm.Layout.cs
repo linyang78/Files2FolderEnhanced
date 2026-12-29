@@ -22,6 +22,15 @@ internal sealed partial class MainForm
     private readonly Button options = ActionButton("");
     private readonly Button choose = ActionButton("");
     private readonly Button undo = ActionButton("");
+    private readonly Button browseHistory = ActionButton("");
+    private readonly FlowLayoutPanel ruleTools = Row();
+    private readonly Button editRules = ActionButton("");
+    private readonly Button resetRules = ActionButton("");
+    private readonly Label ruleTitle = new()
+    {
+        Width = 190, Height = 31, Margin = new Padding(10, 0, 0, 0),
+        TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false
+    };
     private readonly Button pick = ActionButton("", true);
     private readonly Button run = ActionButton("", true);
     private readonly Button cancel = ActionButton("");
@@ -214,7 +223,8 @@ internal sealed partial class MainForm
         grid.ColumnHeadersDefaultCellStyle.BackColor = Contrast ? Surface :
             dark ? Color.FromArgb(39, 52, 71) : Color.FromArgb(233, 239, 247);
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Muted;
-        foreach (var button in new[] { options, choose, undo, pick, run, cancel, pause, toggle, showAll, verify, recheck })
+        ruleTitle.ForeColor = Accent;
+        foreach (var button in new[] { options, choose, undo, browseHistory, resetRules, pick, run, cancel, pause, toggle, showAll, verify, recheck })
             PaintButton(button, button == pick || button == run);
         foreach (var option in modes.Concat([separate, merge, extract])) PaintOption(option);
         foreach (var input in new Control[] { folderName, naming, ruleText, filter, seconds, previewSeconds }) ThemeInput(input);
@@ -241,24 +251,31 @@ internal sealed partial class MainForm
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        foreach (int h in new[] { 39, 32, 46, 5, 0, 38, 25 })
+        foreach (int h in new[] { 39, 42, 42, 5, 0, 38, 25 })
             layout.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
         var header = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         layout.Controls.Add(header, 0, 0);
         layout.SetColumnSpan(header, 2);
-        layout.Controls.Add(summary, 0, 1);
+        var overview = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        ruleTools.Dock = DockStyle.Right;
+        ruleTools.Padding = new Padding(0, 6, 0, 0);
+        editRules.MinimumSize = resetRules.MinimumSize = new Size(72, 30);
+        editRules.Padding = resetRules.Padding = new Padding(9, 0, 9, 0);
+        ruleTools.Controls.AddRange([resetRules, editRules]);
+        overview.Controls.AddRange([summary, ruleTools]);
+        layout.Controls.Add(overview, 0, 1);
+        layout.SetColumnSpan(overview, 2);
         var tools = Row();
         tools.Dock = DockStyle.Right;
-        tools.Controls.AddRange([undo, choose, options]);
+        tools.Controls.AddRange([undo, browseHistory, choose, options]);
         header.Controls.AddRange([title, tools]);
-        layout.SetColumnSpan(summary, 2);
         separate.Checked = true;
         grouping.Anchor = AnchorStyles.Left;
         recheck.MinimumSize = new Size(90, 31);
         recheck.Padding = new Padding(10, 0, 10, 0);
         naming.Margin = new Padding(9, 2, 0, 0);
         naming.DropDownWidth = 188;
-        grouping.Controls.AddRange([separate, merge, extract, undoNote, folderName, naming, ruleText, recheck]);
+        grouping.Controls.AddRange([separate, merge, extract, undoNote, folderName, naming, ruleText, ruleTitle, recheck]);
         layout.Controls.Add(grouping, 0, 2);
         layout.SetColumnSpan(grouping, 2);
         layout.Controls.Add(bar, 0, 3);

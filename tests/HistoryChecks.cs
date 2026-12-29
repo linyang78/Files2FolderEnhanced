@@ -51,13 +51,15 @@ static class HistoryChecks
                 File.WriteAllBytes(path, journalBytes);
                 try { store.Load(); throw new Exception("Tampered checkpoint accepted"); }
                 catch (CryptographicException) { }
-                store.SaveResults(result, null);
+                ExpectUnreadable(store);
+                journalBytes[^4] ^= 1;
+                File.WriteAllBytes(path, journalBytes);
+                store.SaveResults(result, null, key, journal);
                 try { journal.Add(result[0].Receipt!); throw new Exception("Stale journal extended a newer record"); }
                 catch (InvalidOperationException) { }
                 if (store.Load()!.Interrupted) throw new Exception("Final record marked incomplete");
                 Console.WriteLine("PASS encrypted checkpoints, incomplete tail, tamper rejection and stale writer protection");
             }
-            store.SaveResults(result, null);
             var entry = new History(At("state")).Load()!;
             if (entry.Records.Length != 2 || !entry.Records.SequenceEqual(result.Select(i => i.Receipt)))
                 throw new Exception("History round-trip failed");
@@ -66,6 +68,8 @@ static class HistoryChecks
             if (encrypted.AsSpan().IndexOf("first.txt"u8) >= 0) throw new Exception("History contains cleartext");
             store.SaveResults(Moves.Execute(Moves.Preview([At("missing.txt")])), null);
             store.CheckCurrent(entry);
+            store.Remove(entry.Entry);
+            if (store.Load() != null) throw new Exception("Removing a record left stale data");
             using (var key = MenuChecks.OpenPrivate(root.FullName))
             {
                 var journal = new History.Checkpoints(store, key, paced: true);
@@ -86,6 +90,8 @@ static class HistoryChecks
                 File.ReadAllText(At("preserved-conflict.txt")) != "conflict") throw new Exception("Undo retry failed");
             using (var key = MenuChecks.OpenPrivate(root.FullName))
             {
+                if (store.Search("").Entries.Single() is not { Pending: 0, Restored: 2 })
+                    throw new Exception("Restored entries lost from history");
                 new Preferences { KeepHistory = false }.Save(key, new Preferences());
                 try { store.SaveResults(result, null, key); throw new Exception("Disabled history recreated"); }
                 catch (InvalidOperationException) { }
@@ -97,10 +103,10 @@ static class HistoryChecks
             try { store.Load(); throw new Exception("Damaged history accepted"); }
             catch (CryptographicException) { }
             store.Clear();
-            if (store.Exists) throw new Exception("History clear failed");
+            if (store.Exists || store.Search("").Entries.Length > 0) throw new Exception("History clear failed");
             File.WriteAllText(statePath, "unrelated file to preserve");
-            try { store.SaveResults(result, null); throw new Exception("Unrelated data replaced"); }
-            catch (InvalidDataException) { }
+            store.SaveResults(result, null);
+            if (File.ReadAllText(statePath) != "unrelated file to preserve") throw new Exception("Unrelated data replaced");
             try { store.Clear(); throw new Exception("Unrelated data removed"); }
             catch (InvalidDataException) { }
             if (File.ReadAllText(statePath) != "unrelated file to preserve") throw new Exception("State file damaged");
@@ -130,5 +136,11 @@ static class HistoryChecks
         using var next = new DriveLease();
         next.Acquire(['X', 'Y'], default, _ => throw new Exception("Leaked drive lock"));
         Console.WriteLine("PASS same-drive exclusion, ordered acquisition and queue cancellation");
+    }
+
+    private static void ExpectUnreadable(History history)
+    {
+        if (history.Search("") is not { Unreadable: 1, Entries.Length: 0 })
+            throw new Exception("Unreadable record not reported");
     }
 }

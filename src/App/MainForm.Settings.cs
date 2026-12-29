@@ -193,7 +193,7 @@ internal sealed partial class MainForm
             automatic.Text = T("选择文件后自动预览，移动前仍需确认", "Preview selections automatically. Moves still require confirmation.");
             automatic.Checked = initial.AutoPreview;
             Add("", automatic);
-            remember.Text = T("加密保存最近一次移动以便撤销，取消勾选会清除记录", "Keep the last move for undo. Unchecking clears the encrypted record.");
+            remember.Text = T("加密保留最近 20 批以便撤销，取消勾选会清除全部历史", "Keep 20 batches for undo. Unchecking clears all encrypted history.");
             remember.Checked = initial.KeepHistory;
             Add("", remember);
 

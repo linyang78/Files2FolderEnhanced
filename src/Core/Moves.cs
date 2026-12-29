@@ -27,6 +27,7 @@ public sealed record Item
     public string Reason { get; internal init; } = "";
     public Identity? FileId { get; internal init; }
     public bool Excluded { get; internal init; }
+    public bool FilteredOut { get; internal init; }
     public bool PathBasedId { get; internal init; }
     public LocationCheck Location { get; internal init; }
     public MoveRecord? Receipt { get; internal init; }
@@ -78,7 +79,7 @@ public static partial class Moves
         CheckName(rest);
     }
 
-    private static bool ValidUnicode(string path)
+    internal static bool ValidUnicode(string path)
     {
         for (int i = 0; i < path.Length; i++)
         {
@@ -142,16 +143,20 @@ public static partial class Moves
             {
                 CheckPath(path);
                 if (!seen.Add(path)) throw new Skip("Duplicate / 重复选择");
-                var name = Path.GetFileName(path.AsSpan());
-                var chosen = mergeFolder ?? folderFor?.Invoke(path);
-                var folder = chosen == null ? Path.GetFileNameWithoutExtension(name) : chosen.AsSpan();
-                CheckName(folder);
-                item = new Item(path)
+                if (batch.FilterByName(path) is { } filtered) plan.Add(filtered);
+                else
                 {
-                    Destination = Path.Join(Path.GetDirectoryName(path.AsSpan()), folder, name),
-                    RequiresNewFolder = mergeFolder != null
-                };
-                plan.Add(batch.Process(item, false));
+                    var name = Path.GetFileName(path.AsSpan());
+                    var chosen = mergeFolder ?? folderFor?.Invoke(path);
+                    var folder = chosen == null ? Path.GetFileNameWithoutExtension(name) : chosen.AsSpan();
+                    CheckName(folder);
+                    item = new Item(path)
+                    {
+                        Destination = Path.Join(Path.GetDirectoryName(path.AsSpan()), folder, name),
+                        RequiresNewFolder = mergeFolder != null
+                    };
+                    plan.Add(batch.Process(item, false));
+                }
             }
             catch (Exception ex) when (Expected(ex)) { plan.Add(Error(item ?? new Item(path), ex)); }
             progress?.Invoke(plan.Count);
@@ -176,6 +181,7 @@ public static partial class Moves
         private readonly int interval;
         private readonly CancellationToken stop;
         private readonly BatchControl control;
+        private readonly Func<string, string?>? rejectName;
         private (string Path, FolderId Id)? mergeDirectory;
         private string? mergeBlocked;
         private readonly Dictionary<char, bool> pathBasedIds = [];
@@ -201,7 +207,11 @@ public static partial class Moves
             this.stop = stop;
             this.control = control ?? new BatchControl();
             this.control.Validate();
+            if (this.control.Filter != FileFilter.All) rejectName = this.control.Filter.Compile();
         }
+
+        internal Item? FilterByName(string path) => rejectName?.Invoke(Path.GetFileName(path)) is string reason
+            ? new Item(path) { FilteredOut = true, State = State.Skipped, Reason = reason } : null;
 
         internal Item Process(Item item, bool execute)
         {
@@ -234,6 +244,8 @@ public static partial class Moves
                 throw new Skip("Source folder changed / 源文件夹已改变");
             using var file = Native.Open(item.Source, false, execute);
             var id = Native.Inspect(file, false);
+            if (!execute && item.UndoOf == null && rejectName != null && control.Filter.Rejection(id) is string reason)
+                return item with { FilteredOut = true, State = State.Skipped, Reason = reason };
             long change = Native.ChangeTime(file);
             long expectedChange = item.UndoOf?.Changed ?? item.ObservedChange;
             if ((execute || item.UndoOf != null) && item.FileId != id ||

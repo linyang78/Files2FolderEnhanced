@@ -7,9 +7,10 @@ namespace Files2Folder;
 internal sealed partial class MainForm : Form
 {
     private static AppLanguage language;
-    private static string T(string zh, string en) =>
+    private static bool Chinese =>
         language == AppLanguage.Chinese || language == AppLanguage.System &&
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+    private static string T(string zh, string en) => Chinese ? zh : en;
 
     private readonly RegistryKey user;
     private readonly History history;
@@ -22,7 +23,8 @@ internal sealed partial class MainForm : Form
     private bool restored;
     private bool finished;
     private bool changing;
-    private NamingRule Rule => separate.Checked && undoBatch == null && naming.SelectedIndex > 0
+    private RuleSet? ruleSet;
+    private NamingRule Rule => ruleSet == null && separate.Checked && undoBatch == null && naming.SelectedIndex > 0
         ? (NamingRule)naming.SelectedIndex : NamingRule.FileStem;
     private bool NeedsText => Rule is NamingRule.Prefix or NamingRule.RemoveText or NamingRule.Match;
 
@@ -75,7 +77,10 @@ internal sealed partial class MainForm : Form
             UpdatePauseButton();
         };
         options.Click += (_, _) => EditSettings();
+        editRules.Click += async (_, _) => await EditRules();
+        resetRules.Click += async (_, _) => await ApplyRules(null);
         undo.Click += async (_, _) => await OpenUndo();
+        browseHistory.Click += async (_, _) => await BrowseHistory();
         Activated += (_, _) => UpdateUndoButton();
         CancelButton = cancel;
         FormClosing += (_, e) => { if (pending != null) { Stop(); e.Cancel = true; } };
@@ -160,13 +165,14 @@ internal sealed partial class MainForm : Form
     private void UpdateUndoButton()
     {
         undo.Enabled = pending == null && !readingHistory && (undoBatch != null || preferences.KeepHistory && history.Exists);
+        browseHistory.Enabled = pending == null && !readingHistory && preferences.KeepHistory;
         undo.Text = undoBatch != null ? T("返回", "Back") : T("撤销上次…", "Undo last…");
     }
 
-    private async Task OpenUndo()
+    private async Task OpenUndo(UndoBatch? chosen = null, string[]? subset = null)
     {
         if (pending != null || readingHistory || !preferences.KeepHistory) return;
-        if (undoBatch != null)
+        if (undoBatch != null && chosen == null)
         {
             ResetSelection([]);
             Display();
@@ -175,13 +181,13 @@ internal sealed partial class MainForm : Form
         try
         {
             readingHistory = true;
-            undo.Enabled = false;
+            undo.Enabled = browseHistory.Enabled = false;
             var priorPlan = plan;
             var priorSelection = selection;
-            var previous = await Task.Run(history.Load);
+            var previous = chosen ?? await Task.Run(history.Load);
             if (IsDisposed || pending != null || !preferences.KeepHistory || plan != priorPlan || selection != priorSelection) return;
             if (previous == null) { Warn(T("暂无可撤销的操作。", "No saved moves.")); return; }
-            ResetSelection(previous.Records.Select(r => r.Current).ToArray(), previous);
+            ResetSelection(subset ?? previous.Records.Select(r => r.Current).ToArray(), previous);
             await RunBatch(selection);
         }
         catch (Exception ex) when (HistoryFailure(ex))
@@ -262,6 +268,7 @@ internal sealed partial class MainForm : Form
         bool pulling = restore == null && extract.Checked;
         string? folder = restore == null && merge.Checked ? folderName.Text : null;
         var rule = Rule;
+        var active = restore == null ? ruleSet : null;
         string pattern = ruleText.Text;
         if (files != null)
         {
@@ -281,10 +288,12 @@ internal sealed partial class MainForm : Form
         {
             RestEvery = preferences.RestEvery, RestMs = preferences.RestSeconds * 1000,
             FailureLimit = preferences.FailureLimit, PauseOnDisconnect = preferences.StopOnDisconnect,
-            RecordUndo = preferences.KeepHistory
+            RecordUndo = preferences.KeepHistory,
+            Filter = preview && active != null ? active.Filter : FileFilter.All
         };
         operation = control;
-        choose.Enabled = pick.Enabled = options.Enabled = undo.Enabled = grouping.Enabled = run.Enabled = false;
+        choose.Enabled = pick.Enabled = options.Enabled = undo.Enabled = browseHistory.Enabled = grouping.Enabled = run.Enabled = false;
+        ruleTools.Enabled = false;
         run.Visible = listTools.Visible = false;
         pause.Enabled = pause.Visible = true;
         UpdatePauseButton();
@@ -348,15 +357,17 @@ internal sealed partial class MainForm : Form
                 token.ThrowIfCancellationRequested();
                 Volatile.Write(ref delay, preferences.ResolveDelay(activeDrives, preview || verifyOnly, token));
                 History.Checkpoints? checkpoints = null;
+                bool saving = true;
+                var kind = pulling ? MoveKind.Extract : folder != null ? MoveKind.Merge : MoveKind.Separate;
                 void Report(int n)
                 {
                     Volatile.Write(ref completed, n);
-                    if (checkpoints == null || n == total || control.ResultAt(n - 1)?.Receipt is not { } receipt) return;
+                    if (!saving || checkpoints == null || n == total || control.ResultAt(n - 1)?.Receipt is not { } receipt) return;
                     try { checkpoints.Add(receipt); }
                     catch (Exception ex) when (HistoryFailure(ex))
                     {
                         // Keep the actual move results, and still try the final atomic snapshot.
-                        checkpoints = null;
+                        saving = false;
                     }
                 }
                 if (verifyOnly) return Moves.VerifyLocations(plan, token, Report, delay, control);
@@ -365,18 +376,19 @@ internal sealed partial class MainForm : Form
                     if (restore != null)
                     {
                         history.CheckCurrent(restore);
-                        return Moves.PreviewUndo(restore.Records, token, Report, delay, control);
+                        return Moves.PreviewUndo(restore.Selected(files), token, Report, delay, control);
                     }
                     if (pulling) return Moves.PreviewExtract(files, token, Report, delay, control);
+                    if (folder == null && active != null) return Moves.PreviewSteps(files, active.Steps, token, Report, delay, control);
                     return folder == null ? Moves.PreviewRule(files, rule, pattern, token, Report, delay, control)
                         : Moves.PreviewMerge(files, folder, token, Report, delay, control);
                 }
                 if (restore != null) history.CheckCurrent(restore);
-                else if (control.RecordUndo && eligible > 1) checkpoints = new History.Checkpoints(history, user, delay > 0);
+                else if (control.RecordUndo && eligible > 1) checkpoints = new History.Checkpoints(history, user, delay > 0, kind);
                 var results = Moves.Execute(plan, token, Report, delay, control, excluded);
                 if (preferences.KeepHistory)
                 {
-                    try { history.SaveResults(results, restore, user); }
+                    try { history.SaveResults(results, restore, user, checkpoints, kind); }
                     catch (Exception ex) when (HistoryFailure(ex)) { warning = ex.Message; }
                 }
                 return results;
@@ -399,7 +411,7 @@ internal sealed partial class MainForm : Form
             operation = null;
             pending = null;
             bar.Visible = pause.Visible = false;
-            choose.Enabled = pick.Enabled = options.Enabled = grouping.Enabled = cancel.Enabled = true;
+            choose.Enabled = pick.Enabled = options.Enabled = grouping.Enabled = ruleTools.Enabled = cancel.Enabled = true;
             if (plan.Count == 0 || verifyOnly) Display();
         }
         if (verifyOnly)
