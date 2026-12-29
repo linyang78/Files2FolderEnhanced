@@ -11,11 +11,13 @@ public readonly record struct FolderId(uint Volume, ulong Index, ulong Created);
 public sealed record MoveRecord(string Original, string Current, Identity File, long Changed,
     FolderId OriginalFolder, FolderId CurrentFolder)
 {
-    public bool CanVerify() => File is { Index: > 0, Created: > 0, Volume: > 0 } && Changed > 0 &&
+    public bool PathBasedId { get; init; }
+    public bool CanVerify() => !PathBasedId && File is { Index: > 0, Created: > 0, Volume: > 0 } && Changed > 0 &&
         CurrentFolder is { Index: > 0, Created: > 0 } && OriginalFolder is { Index: > 0, Created: > 0 } &&
         File.Volume == OriginalFolder.Volume && File.Volume == CurrentFolder.Volume;
 }
 public enum State { Ready, Moved, Skipped, Failed, Cancelled }
+public enum LocationCheck { NotChecked, Matches, Review }
 public sealed record Item
 {
     internal Item(string source) => Source = source;
@@ -25,12 +27,15 @@ public sealed record Item
     public string Reason { get; internal init; } = "";
     public Identity? FileId { get; internal init; }
     public bool Excluded { get; internal init; }
+    public bool PathBasedId { get; internal init; }
+    public LocationCheck Location { get; internal init; }
     public MoveRecord? Receipt { get; internal init; }
     internal MoveRecord? UndoOf { get; init; }
     internal FolderId? SourceFolder { get; init; }
     internal FolderId? DestinationFolder { get; init; }
     internal bool RequiresNewFolder { get; init; }
     internal int ErrorCode { get; init; }
+    internal long ObservedChange { get; init; }
 }
 
 internal sealed class Skip(string reason) : Exception(reason);
@@ -126,27 +131,29 @@ public static partial class Moves
         CancellationToken stop, Action<int>? progress, int delayMs, BatchControl? control, Func<string, string>? folderFor = null)
     {
         using var batch = new Batch(delayMs, stop, control);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var plan = new List<Item>();
+        paths.TryGetNonEnumeratedCount(out int count);
+        var seen = new HashSet<string>(count, StringComparer.Ordinal);
+        var plan = new List<Item>(count);
         foreach (var path in paths)
         {
             stop.ThrowIfCancellationRequested();
-            var item = new Item(path);
+            Item? item = null;
             try
             {
                 CheckPath(path);
                 if (!seen.Add(path)) throw new Skip("Duplicate / 重复选择");
-                var name = Path.GetFileName(path);
-                var folder = mergeFolder ?? folderFor?.Invoke(path) ?? Path.GetFileNameWithoutExtension(name);
+                var name = Path.GetFileName(path.AsSpan());
+                var chosen = mergeFolder ?? folderFor?.Invoke(path);
+                var folder = chosen == null ? Path.GetFileNameWithoutExtension(name) : chosen.AsSpan();
                 CheckName(folder);
-                item = item with
+                item = new Item(path)
                 {
-                    Destination = Path.Combine(Path.GetDirectoryName(path)!, folder, name),
+                    Destination = Path.Join(Path.GetDirectoryName(path.AsSpan()), folder, name),
                     RequiresNewFolder = mergeFolder != null
                 };
                 plan.Add(batch.Process(item, false));
             }
-            catch (Exception ex) when (Expected(ex)) { plan.Add(Error(item, ex)); }
+            catch (Exception ex) when (Expected(ex)) { plan.Add(Error(item ?? new Item(path), ex)); }
             progress?.Invoke(plan.Count);
         }
         return plan;
@@ -165,11 +172,28 @@ public static partial class Moves
     private sealed class Batch : IDisposable
     {
         private readonly DirectoryLocks parents = new();
+        private byte[] renameBuffer = [];
         private readonly int interval;
         private readonly CancellationToken stop;
         private readonly BatchControl control;
         private (string Path, FolderId Id)? mergeDirectory;
         private string? mergeBlocked;
+        private readonly Dictionary<char, bool> pathBasedIds = [];
+
+        private bool PathBasedId(string path)
+        {
+            char letter = char.ToUpperInvariant(path[0]);
+            if (pathBasedIds.TryGetValue(letter, out bool known)) return known;
+            // CloudFS changes the file index after the rename handle closes, even for unchanged content.
+            var drive = new DriveInfo(path[..3]);
+            bool unstable;
+            try { unstable = drive.DriveFormat.Equals("CloudFS", StringComparison.OrdinalIgnoreCase); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                unstable = drive.DriveType != DriveType.Fixed;
+            }
+            return pathBasedIds[letter] = unstable;
+        }
 
         internal Batch(int delayMs, CancellationToken stop, BatchControl? control)
         {
@@ -200,16 +224,20 @@ public static partial class Moves
         private Item ProcessFile(Item item, bool execute)
         {
             CheckPath(item.Destination);
-            string source = Path.GetDirectoryName(item.Source)!;
+            var source = Path.GetDirectoryName(item.Source.AsSpan());
             string target = Path.GetDirectoryName(item.Destination)!;
-            bool upward = Path.GetDirectoryName(source) == target;
+            bool upward = Path.GetDirectoryName(source).SequenceEqual(target);
             var parent = parents.Hold(source, upward && execute ? target : null);
+            bool pathBased = item.PathBasedId || PathBasedId(item.Source);
+            if (item.UndoOf != null && pathBased) throw new Skip(UnstableId);
             if (item.SourceFolder is { } expected && expected != parent)
                 throw new Skip("Source folder changed / 源文件夹已改变");
             using var file = Native.Open(item.Source, false, execute);
             var id = Native.Inspect(file, false);
+            long change = Native.ChangeTime(file);
+            long expectedChange = item.UndoOf?.Changed ?? item.ObservedChange;
             if ((execute || item.UndoOf != null) && item.FileId != id ||
-                item.UndoOf is { } undo && Native.ChangeTime(file) != undo.Changed)
+                expectedChange > 0 && change != expectedChange)
                 throw new Skip("Source changed / 源文件已改变");
 
             bool existingOnly = upward || item.UndoOf != null || item.DestinationFolder != null;
@@ -219,7 +247,7 @@ public static partial class Moves
                 if (item.RequiresNewFolder && !created) throw new Skip(mergeBlocked = Occupied);
             }
             if (!execute && !existingOnly && (item.RequiresNewFolder || !Native.Exists(target)))
-                return item with { FileId = id, SourceFolder = parent };
+                return item with { FileId = id, ObservedChange = change, SourceFolder = parent, PathBasedId = pathBased };
 
             using var directory = Native.Open(target, directory: true, move: execute);
             var folder = Native.Inspect(directory, true).Folder;
@@ -233,11 +261,13 @@ public static partial class Moves
             }
             if (Native.Exists(item.Destination)) throw new Skip("Destination exists / 目标文件已存在");
             if (!execute)
-                return item with { FileId = id, SourceFolder = parent, DestinationFolder = folder };
-            Native.Rename(file, item.Destination);
+                return item with { FileId = id, ObservedChange = change, SourceFolder = parent,
+                    DestinationFolder = folder, PathBasedId = pathBased };
+            Native.Rename(file, item.Destination, ref renameBuffer);
             var receipt = control.RecordUndo && item.UndoOf == null
-                ? new MoveRecord(item.Source, item.Destination, id, Native.ChangeTime(file), parent, folder) : null;
-            return item with { State = State.Moved, Receipt = receipt };
+                ? new MoveRecord(item.Source, item.Destination, id, pathBased ? 0 : Native.ChangeTime(file), parent, folder)
+                    { PathBasedId = pathBased } : null;
+            return item with { State = State.Moved, Receipt = receipt, PathBasedId = pathBased, DestinationFolder = folder };
         }
 
         public void Dispose() => parents.Dispose();

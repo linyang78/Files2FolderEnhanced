@@ -11,8 +11,11 @@ static class ShellChecks
             using (var writer = new BinaryWriter(File.Create(file)))
             {
                 writer.Write(count);
-                writer.Write(length);
-                writer.Write(data);
+                for (int i = 0; i < Math.Min(count, 1024); i++)
+                {
+                    writer.Write(length);
+                    writer.Write(data);
+                }
             }
             using var handle = File.OpenHandle(file);
             string value = handle.DangerousGetHandle().ToString();
@@ -26,6 +29,8 @@ static class ShellChecks
             Reject<InvalidDataException>(1, 32768);
             Reject<EndOfStreamException>(1, 2, 65, 0);
             Reject<System.Text.DecoderFallbackException>(1, 1, 0, 0xd8);
+            Reject<InvalidDataException>(1, 1, 0, 0);
+            Reject<InvalidDataException>(1024, 32767, System.Text.Encoding.Unicode.GetBytes(new string('a', 32767)));
             Console.WriteLine("PASS oversized, truncated and malformed selections rejected");
         }
         finally { File.Delete(file); }

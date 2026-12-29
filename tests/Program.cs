@@ -6,9 +6,14 @@ if (args is ["--selection" or "--folder-selection", _]) { ShellChecks.Receive(ar
 if (args is ["--shell", var folder]) { ShellChecks.Test(folder); return; }
 if (args is ["--paced"]) { PacedRun.Test(); return; }
 if (args is ["--layout"]) { LayoutChecks.Test(); return; }
-MainForm.CheckInteraction();
-if (args is ["--ui"]) return;
-LayoutChecks.Test();
+if (args is ["--headless"]) Console.WriteLine("Headless run: window interaction and layout tests excluded.");
+else
+{
+    if (args is not ([] or ["--ui"])) throw new ArgumentException("Unknown test option");
+    MainForm.CheckInteraction();
+    if (args is ["--ui"]) return;
+    LayoutChecks.Test();
+}
 MenuChecks.Test();
 ShellChecks.CheckInvalidInput();
 BatchChecks.Test();
@@ -81,6 +86,11 @@ try
         ("同 名[1]🎞.v2.srt","同 名[1]🎞.v2/同 名[1]🎞.v2.srt"));
     string deep = new string('d', 140) + "/" + new string('e', 130);
     Verify("long", Select(deep + "/x.dat"), (deep + "/x.dat",deep + "/x/x.dat"));
+    string wide = new string('长', 120) + " 🎞";
+    Verify("rename buffer grows and shrinks across Unicode paths",
+        Select("reuse/start.txt", $"reuse/{wide}.mkv", "reuse/z.srt", "reuse/图 [2].png"),
+        ("reuse/start.txt", "reuse/start/start.txt"), ($"reuse/{wide}.mkv", $"reuse/{wide}/{wide}.mkv"),
+        ("reuse/z.srt", "reuse/z/z.srt"), ("reuse/图 [2].png", "reuse/图 [2]/图 [2].png"));
     Put("exists/exists.mp4");
     Put("blocked");
     Verify("conflicts", Select("exists.mp4","blocked.dat","noext",".gitignore"));
@@ -101,6 +111,15 @@ try
     File.Move(At("swap.mov"), At("swapped"));
     Put("swap.mov");
     Verify("source replaced", swap);
+    string edited = Put("edited.txt");
+    var editedPlan = Moves.Preview([edited]);
+    var savedWrite = File.GetLastWriteTimeUtc(edited);
+    Thread.Sleep(20);
+    var content = File.ReadAllBytes(edited);
+    content[^1] ^= 1;
+    File.WriteAllBytes(edited, content);
+    File.SetLastWriteTimeUtc(edited, savedWrite);
+    Verify("same-length edit with restored modification time after preview", editedPlan);
     string unique = Put("unique.txt");
     Verify("duplicate", Moves.Preview([unique, unique]), ("unique.txt","unique/unique.txt"));
 

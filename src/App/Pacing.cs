@@ -39,7 +39,8 @@ internal readonly record struct Pacing(PaceMode Mode, int IntervalMs, int Previe
 
     internal static bool IsCloudDriveName(string name) =>
         name.Contains("CloudDrive", StringComparison.OrdinalIgnoreCase) ||
-        name.Contains("Cloud Drive", StringComparison.OrdinalIgnoreCase);
+        name.Contains("Cloud Drive", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("CloudFS", StringComparison.OrdinalIgnoreCase);
 
     internal static char[] Drives(IEnumerable<string> paths) =>
         paths.Where(p => p.Length >= 4 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '\\')

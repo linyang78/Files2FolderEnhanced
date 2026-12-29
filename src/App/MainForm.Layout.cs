@@ -56,7 +56,7 @@ internal sealed partial class MainForm
     private const int StatusColumn = 3;
     private sealed class FileGrid : DataGridView
     {
-        internal Action? ToggleSelection { get; set; }
+        internal event Action? ToggleSelection;
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -75,6 +75,7 @@ internal sealed partial class MainForm
     private readonly ComboBox filter = Choice(166);
     private readonly Button toggle = ActionButton("");
     private readonly Button showAll = ActionButton("");
+    private readonly Button verify = ActionButton("");
     private readonly Label listHint = new() { AutoSize = true, ForeColor = Muted, Margin = new Padding(12, 6, 0, 0) };
     private readonly FlowLayoutPanel settings = Row();
     private readonly RadioButton[] modes = [ModeChoice("", 54), ModeChoice("", 64), ModeChoice("", 72)];
@@ -213,7 +214,7 @@ internal sealed partial class MainForm
         grid.ColumnHeadersDefaultCellStyle.BackColor = Contrast ? Surface :
             dark ? Color.FromArgb(39, 52, 71) : Color.FromArgb(233, 239, 247);
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Muted;
-        foreach (var button in new[] { options, choose, undo, pick, run, cancel, pause, toggle, showAll, recheck })
+        foreach (var button in new[] { options, choose, undo, pick, run, cancel, pause, toggle, showAll, verify, recheck })
             PaintButton(button, button == pick || button == run);
         foreach (var option in modes.Concat([separate, merge, extract])) PaintOption(option);
         foreach (var input in new Control[] { folderName, naming, ruleText, filter, seconds, previewSeconds }) ThemeInput(input);
@@ -270,9 +271,9 @@ internal sealed partial class MainForm
         listTools.Dock = DockStyle.Top;
         listTools.Padding = new Padding(7, 4, 7, 4);
         listTools.BackColor = Surface;
-        showAll.MinimumSize = toggle.MinimumSize = new Size(100, 30);
-        showAll.Padding = toggle.Padding = new Padding(8, 0, 8, 0);
-        listTools.Controls.AddRange([filter, toggle, showAll, listHint]);
+        verify.MinimumSize = showAll.MinimumSize = toggle.MinimumSize = new Size(100, 30);
+        verify.Padding = showAll.Padding = toggle.Padding = new Padding(8, 0, 8, 0);
+        listTools.Controls.AddRange([filter, toggle, showAll, verify, listHint]);
         filter.SelectedIndexChanged += (_, _) => { if (!changing && plan.Count > 0) RefreshList(); };
         showAll.Click += (_, _) => filter.SelectedIndex = 0;
         toggle.Click += (_, _) => ToggleItems(Enumerable.Range(0, grid.RowCount).Select(PlanIndex));
@@ -375,7 +376,7 @@ internal sealed partial class MainForm
                 2 => item.Destination,
                 _ when item.State == State.Ready && excluded.Contains(item.Source) => T("未勾选", "Not selected"),
                 _ when undoBatch != null && item.State == State.Ready => T("待恢复", "Ready to restore"),
-                _ when (undoBatch != null || restored) && item.State == State.Moved => T("已恢复", "Restored"),
+                _ when (undoBatch != null || restored) && item.State == State.Moved && item.Location == LocationCheck.NotChecked => T("已恢复", "Restored"),
                 _ => Status(item)
             };
         };
@@ -391,6 +392,7 @@ internal sealed partial class MainForm
             var item = operation?.ResultAt(index) ?? plan[index];
             e.CellStyle!.ForeColor = e.CellStyle.SelectionForeColor = excluded.Contains(item.Source) ? Muted : item.State switch
             {
+                _ when NeedsReview(item) => dark ? Color.FromArgb(255, 197, 114) : Color.FromArgb(151, 85, 0),
                 State.Ready => Accent,
                 State.Moved => dark ? Color.FromArgb(104, 224, 172) : Color.FromArgb(7, 115, 75),
                 State.Skipped => dark ? Color.FromArgb(255, 197, 114) : Color.FromArgb(151, 85, 0),
@@ -402,7 +404,7 @@ internal sealed partial class MainForm
         {
             if (e.ColumnIndex == 0 && e.RowIndex >= 0) ToggleItems([PlanIndex(e.RowIndex)]);
         };
-        grid.ToggleSelection = () => ToggleItems(grid.SelectedRows.Cast<DataGridViewRow>().Select(r => PlanIndex(r.Index)));
+        grid.ToggleSelection += () => ToggleItems(grid.SelectedRows.Cast<DataGridViewRow>().Select(r => PlanIndex(r.Index)));
         grid.CellPainting += PaintPath;
     }
 
@@ -446,6 +448,10 @@ internal sealed partial class MainForm
         if (split > 0) reason = T(reason[(split + 3)..], reason[..split]);
         return item.State switch
         {
+            State.Moved when item.Location == LocationCheck.Matches => T("路径与大小一致", "Path and size match"),
+            State.Moved when item.Location == LocationCheck.Review => T("需核查 · ", "Review · ") + reason,
+            State.Moved when item.PathBasedId => T("驱动已提交 · 待核对", "Submitted · check location"),
+            State.Ready when item.PathBasedId => T("待移动 · 无安全撤销", "Ready · no safe undo"),
             State.Ready => T("待移动", "Ready"),
             State.Moved => T("已移动", "Moved"),
             State.Failed => T("失败 · ", "Failed · ") + reason,

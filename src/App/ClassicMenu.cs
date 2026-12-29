@@ -1,9 +1,24 @@
 using Microsoft.Win32;
+using System.Runtime.InteropServices;
 
 namespace Files2Folder;
 
 internal sealed class ClassicMenu(RegistryKey user, string directory, bool folders = false)
 {
+    [DllImport("kernel32.dll")]
+    private static extern int GetCurrentPackageFullName(ref uint length, nint name);
+
+    // Only an unpackaged process should offer an HKCU handler pointing at its own DLL.
+    internal static bool Packaged
+    {
+        get
+        {
+            const int NoPackage = 15700; // APPMODEL_ERROR_NO_PACKAGE
+            uint length = 0;
+            return GetCurrentPackageFullName(ref length, 0) != NoPackage;
+        }
+    }
+
     private string Id => folders ? "{629FFEF1-021E-44EE-8D4E-11165829A870}" : "{89431C81-7C4E-4160-9533-F81560C06392}";
     private string Class => @"Software\Classes\CLSID\" + Id;
     private string Server => Class + @"\InprocServer32";

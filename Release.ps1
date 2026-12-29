@@ -1,4 +1,5 @@
 #requires -Version 7.4
+param([switch]$Headless)
 $ErrorActionPreference = 'Stop'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
@@ -10,7 +11,7 @@ $work = Join-Path $PSScriptRoot ('artifacts\build-' + [guid]::NewGuid().ToString
 $source = (New-Item -ItemType Directory -Path "$work\source").FullName
 $app = "$work\portable"
 $lite = "$work\lite"
-$runtimeVersion = '8.0.34'
+$runtimeVersion = '10.0.16'
 $docs = 'README.md','README.zh-CN.md','CHANGELOG.md','LICENSE','ACCEPTANCE.md','preview.png','preview-en.png',
     'settings.png','settings-en.png'
 
@@ -78,7 +79,9 @@ try {
     if ($LASTEXITCODE) { throw 'Test compilation failed' }
     Copy-Item -LiteralPath "$unpacked\Core.dll","$unpacked\Shell.dll",'artifacts\native\Probe.exe' -Destination $check
     Copy-Item -LiteralPath "$check\Tests.exe" -Destination "$check\Files2Folder.exe"
-    & "$check\Tests.exe" | Tee-Object -FilePath "$work\core.log"
+    $testArgs = @()
+    if ($Headless) { $testArgs += '--headless' }
+    & "$check\Tests.exe" @testArgs | Tee-Object -FilePath "$work\core.log"
     if ($LASTEXITCODE) { throw 'File or layout regression' }
     & "$check\Tests.exe" --shell $check | Tee-Object -FilePath "$work\shell.log"
     if ($LASTEXITCODE) { throw 'Shell regression' }

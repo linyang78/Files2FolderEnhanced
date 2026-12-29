@@ -61,7 +61,8 @@ static void Send(IShellItemArray* items, bool folders)
     if (!count || count > 100000) throw E_INVALIDARG;
     // Finish reading the selection before launching the app, then send the same wire format in blocks.
     std::vector<BYTE> payload;
-    payload.reserve(count * MAX_PATH * sizeof(wchar_t));
+    constexpr size_t maxBytes = 64 * 1024 * 1024;
+    payload.reserve(std::min<size_t>(count * MAX_PATH * sizeof(wchar_t), 1024 * 1024));
     auto append = [&payload](const void* value, size_t size) {
         auto data = static_cast<const BYTE*>(value);
         payload.insert(payload.end(), data, data + size);
@@ -76,6 +77,8 @@ static void Send(IShellItemArray* items, bool folders)
         std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned(text, CoTaskMemFree);
         size_t length = text ? wcslen(text) : 0;
         if (!length || length > 32767) throw E_INVALIDARG;
+        if (payload.size() + sizeof(DWORD) + length * sizeof(wchar_t) > maxBytes)
+            throw HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
         DWORD chars = static_cast<DWORD>(length);
         append(&chars, sizeof(chars));
         append(text, length * sizeof(wchar_t));
@@ -137,7 +140,10 @@ static void CALLBACK Dispatch(PTP_CALLBACK_INSTANCE callback, void* context)
     if (FAILED(hr))
     {
         wchar_t msg[160];
-        swprintf_s(msg, L"无法传递完整选区 / Cannot deliver selection (0x%08X)", static_cast<unsigned>(hr));
+        if (hr == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE))
+            wcscpy_s(msg, L"选区路径超过 64 MiB，请分批选择。 / Paths exceed 64 MiB. Select fewer items.");
+        else
+            swprintf_s(msg, L"无法传递完整选区 / Cannot deliver selection (0x%08X)", static_cast<unsigned>(hr));
         MessageBoxW(nullptr, msg, L"Files2Folder", MB_ICONERROR);
     }
     --active;

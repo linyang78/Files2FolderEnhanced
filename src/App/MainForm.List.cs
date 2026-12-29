@@ -5,6 +5,8 @@ internal sealed partial class MainForm
     private readonly HashSet<string> excluded = new(StringComparer.Ordinal);
     private int[]? filtered;
     private int PlanIndex(int row) => filtered == null ? row : filtered[row];
+    private static bool NeedsReview(Item item) => item.State == State.Moved &&
+        (item.Location == LocationCheck.Review || item.PathBasedId && item.Location == LocationCheck.NotChecked);
 
     private void ApplyLanguage()
     {
@@ -34,6 +36,7 @@ internal sealed partial class MainForm
         grid.Columns[StatusColumn].HeaderText = T("状态与原因", "Status and reason");
         filter.AccessibleName = T("筛选清单", "Filter files");
         showAll.Text = T("返回全部", "Show all");
+        verify.Text = T("核对位置", "Check locations");
         changing = true;
         int rule = Math.Max(0, naming.SelectedIndex);
         naming.Items.Clear();
@@ -42,7 +45,7 @@ internal sealed partial class MainForm
         naming.SelectedIndex = rule;
         filter.Items.Clear();
         filter.Items.AddRange([T("全部", "All items"), T("可处理 / 成功", "Ready / Done"), T("跳过", "Skipped"),
-            T("失败", "Failed"), T("未选 / 取消", "Excluded / Cancelled")]);
+            T("失败", "Failed"), T("未选 / 取消", "Excluded / Cancelled"), T("待核查", "Needs review")]);
         filter.SelectedIndex = 0;
         changing = false;
     }
@@ -71,14 +74,15 @@ internal sealed partial class MainForm
         filtered = filter.SelectedIndex <= 0 ? null :
             Enumerable.Range(0, plan.Count).Where(i => filter.SelectedIndex switch
             {
-                1 => plan[i].State is State.Ready or State.Moved && !excluded.Contains(plan[i].Source),
+                1 => plan[i].State is State.Ready or State.Moved && !NeedsReview(plan[i]) && !excluded.Contains(plan[i].Source),
                 2 => plan[i].State == State.Skipped,
                 3 => plan[i].State == State.Failed,
+                5 => NeedsReview(plan[i]),
                 _ => plan[i].State == State.Ready && excluded.Contains(plan[i].Source) || plan[i].Excluded || plan[i].State == State.Cancelled
             }).ToArray();
         grid.RowCount = filtered?.Length ?? plan.Count;
         grid.Invalidate();
-        int ready = 0, moved = 0, skipped = 0, failed = 0, cancelled = 0, unselected = 0;
+        int ready = 0, moved = 0, skipped = 0, failed = 0, cancelled = 0, unselected = 0, review = 0;
         foreach (var item in plan)
         {
             switch (item.State)
@@ -87,7 +91,10 @@ internal sealed partial class MainForm
                     if (excluded.Contains(item.Source)) unselected++;
                     else ready++;
                     break;
-                case State.Moved: moved++; break;
+                case State.Moved:
+                    if (NeedsReview(item)) review++;
+                    else moved++;
+                    break;
                 case State.Skipped: skipped++; break;
                 case State.Failed: failed++; break;
                 case State.Cancelled: cancelled++; break;
@@ -95,7 +102,7 @@ internal sealed partial class MainForm
         }
         bool restoring = undoBatch != null;
         summary.Text = T($"共 {plan.Count} 项    ", $"{plan.Count} items    ") +
-            (finished ? T($"成功 {moved}    取消 {cancelled}", $"Moved {moved}    Cancelled {cancelled}")
+            (finished ? T($"完成 {moved}    待核查 {review}    取消 {cancelled}", $"Done {moved}    Review {review}    Cancelled {cancelled}")
                 : T($"已选 {ready}    未选 {unselected}", $"Selected {ready}    Excluded {unselected}")) +
             T($"    跳过 {skipped}    失败 {failed}", $"    Skipped {skipped}    Failed {failed}");
         if (!finished && ready == 0 && unselected == 0 && plan.All(i => i.Reason == plan[0].Reason))
@@ -104,7 +111,11 @@ internal sealed partial class MainForm
             ? T($"显示 {grid.RowCount} / {plan.Count} 项。筛选不改变勾选。", $"Showing {grid.RowCount} / {plan.Count}. Filtering keeps selections.")
             : finished ? T("已完成的移动会保留。", "Completed moves stay in place.")
             : T("勾选要处理的文件，按空格可批量切换。", "Press Space to toggle selected rows.");
-        if (finished && filtered == null)
+        if (filtered == null && plan.Any(i => i.PathBasedId))
+            listHint.Text = finished
+                ? T("请在同步后核对位置。挂载盘标识不稳定，不自动撤销。", "Check after sync. Unstable drive IDs prevent undo.")
+                : T("挂载盘文件标识可能变化，不支持安全撤销。", "Drive IDs can change. Safe undo is unavailable.");
+        else if (finished && filtered == null)
         {
             int unverifiable = plan.Count(i => i.Receipt?.CanVerify() == false);
             if (unverifiable > 0)
@@ -115,6 +126,7 @@ internal sealed partial class MainForm
                 listHint.Text = T("撤销记录已关闭，本次移动无法自动恢复。", "Undo history is off for this move.");
         }
         toggle.Visible = !finished;
+        verify.Visible = finished && filtered == null && moved + review > 0;
         toggle.Enabled = ready + unselected > 0 && (filtered == null || filtered.Any(i => plan[i].State == State.Ready));
         toggle.Text = (filtered == null ? ready == 0 : !filtered.Any(i => plan[i].State == State.Ready && !excluded.Contains(plan[i].Source)))
             ? T("勾选全部", "Select all") : T("取消勾选", "Deselect all");
@@ -138,7 +150,10 @@ internal sealed partial class MainForm
         grid.Columns[0].Visible = !finished && plan.Count > 0;
         separate.Visible = merge.Visible = extract.Visible = !restoring;
         undoNote.Visible = restoring;
-        if (restoring) undoNote.Text = T($"上次移动于 {undoBatch!.SavedAt:g}，仅恢复确认未改变的文件。", $"Last move: {undoBatch!.SavedAt:g}. Only unchanged files can be restored.");
+        if (restoring) undoNote.Text = undoBatch!.Interrupted
+            ? T("检测到未完成的记录。请核对已保存的项目，未记录的移动需手动检查。",
+                "Incomplete batch. Review saved entries and check unsaved moves manually.")
+            : T($"上次移动于 {undoBatch.SavedAt:g}，仅恢复确认未改变的文件。", $"Last move: {undoBatch.SavedAt:g}. Only unchanged files can be restored.");
         folderName.Visible = together;
         naming.Visible = separate.Checked && !restoring;
         ruleText.Visible = NeedsText;
@@ -148,8 +163,8 @@ internal sealed partial class MainForm
             NamingRule.RemoveText => T("要移除的文字", "Text to remove"),
             _ => T("正则表达式", "Pattern")
         };
-        pick.Text = pulling ? T("选择文件夹…", "Choose folder…") : T("选择文件…", "Choose files…");
-        choose.Text = pulling ? T("重选文件夹…", "Choose folder…") : T("重新选择…", "Choose files…");
+        pick.Text = pulling ? T("选择文件夹…", "Choose folders…") : T("选择文件…", "Choose files…");
+        choose.Text = pulling ? T("重选文件夹…", "Choose folders…") : T("重新选择…", "Choose files…");
         recheck.Visible = !finished && hasFiles && (together || Rule != NamingRule.FileStem || plan.Count == 0);
         recheck.Enabled = (!together || !string.IsNullOrWhiteSpace(folderName.Text)) && (!NeedsText || ruleText.TextLength > 0);
         UpdateUndoButton();

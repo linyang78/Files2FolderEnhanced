@@ -24,9 +24,11 @@ static class MenuChecks
             // A private hive exercises the real registry API without registering anything in Explorer.
             using var user = OpenPrivate(root.FullName);
             var menu = new ClassicMenu(user, root.FullName);
+            if (ClassicMenu.Packaged) throw new Exception("Expected an unpackaged portable test host");
             if (Pacing.Load(user) != Pacing.Default || Pacing.Default.Delay(false) != 0 ||
                 Pacing.Default.Delay(true) != 1000 || new Pacing(PaceMode.Off, 1000).Delay(true) != 0 ||
                 !Pacing.IsCloudDriveName("115 - cloudDRIVE2") || !Pacing.IsCloudDriveName("Cloud Drive") ||
+                !Pacing.IsCloudDriveName("CloudFS") || !Pacing.IsCloudDriveName("cloudfs") ||
                 Pacing.IsCloudDriveName("NTFS") || Pacing.IsCloudDriveName("115"))
                 throw new Exception("Automatic pacing decision");
             var manual = new Pacing(PaceMode.Always, 2500);

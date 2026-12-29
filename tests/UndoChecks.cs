@@ -36,6 +36,9 @@ static class UndoChecks
             Put("demo/影 片.v2/unselected");
             var before = Snapshot();
             var records = Receipts(Moves.Execute(Moves.Preview(source)));
+            var unstable = records[0] with { PathBasedId = true };
+            Expect(!unstable.CanVerify() && Moves.PreviewUndo([unstable]).Single().State == State.Skipped,
+                "Path-derived IDs must never authorize undo");
             var preview = Moves.PreviewUndo(records);
             Expect(records.Length == 3 && preview.All(i => i.State == State.Ready), "undo preview: " + string.Join(", ", preview));
             var restored = Moves.Execute(preview);
@@ -111,6 +114,27 @@ static class UndoChecks
             Directory.CreateDirectory(At("parent/child"));
             Expect(Moves.PreviewUndo([entry]).Single().State == State.Skipped && File.Exists(entry.Current), "replaced original folder accepted");
             Console.WriteLine("PASS extraction rejects non-folders, empty selections, missing and substituted restore folders");
+
+            var checking = new[] { Put("checks/unchanged.txt"), Put("checks/missing.txt"),
+                Put("checks/replaced.txt"), Put("checks/occupied.txt") };
+            var checkedMoves = Moves.Execute(Moves.Preview(checking));
+            File.Move(checkedMoves[1].Destination, At("elsewhere.txt"));
+            File.AppendAllText(checkedMoves[2].Destination, "changed");
+            Put("checks/occupied.txt");
+            before = Snapshot();
+            var observations = Moves.VerifyLocations(checkedMoves);
+            Expect(observations.Select(i => i.Location).SequenceEqual([LocationCheck.Matches, LocationCheck.Review,
+                LocationCheck.Review, LocationCheck.Review]), "Incorrect location checks");
+            Expect(observations.All(i => i.State == State.Moved) && observations.Select(i => i.Receipt)
+                .SequenceEqual(checkedMoves.Select(i => i.Receipt)), "Verification changed prior results");
+            using var cancelled = new CancellationTokenSource();
+            var stopped = Moves.VerifyLocations(checkedMoves, cancelled.Token, n => { if (n == 1) cancelled.Cancel(); });
+            Expect(stopped.Skip(1).All(i => i.Location == LocationCheck.NotChecked), "Verification ignored cancel");
+            var repeated = Moves.VerifyLocations(observations, cancelled.Token);
+            Expect(repeated[0].Location == LocationCheck.NotChecked && repeated[1].Location == LocationCheck.Review,
+                "Cancelled recheck kept a stale match or hid a warning");
+            Verify(before);
+            Console.WriteLine("PASS read-only location checks preserve history and contents, unsafe IDs block undo");
         }
         finally { root.Delete(true); }
     }

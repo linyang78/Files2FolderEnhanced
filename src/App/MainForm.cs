@@ -41,7 +41,7 @@ internal sealed partial class MainForm : Form
         foreach (var mode in new[] { separate, merge, extract })
             mode.CheckedChanged += async (_, _) =>
             {
-                if (!mode.Checked || changing || pending != null) return;
+                if (!mode.Checked || changing || pending != null || undoBatch != null) return;
                 if (selection.Length > 0 && separate.Checked && preferences.AutoPreview) await RunBatch(selection);
                 else EditFolder();
                 if (merge.Checked) folderName.Focus();
@@ -64,6 +64,7 @@ internal sealed partial class MainForm : Form
             if (recheck.Visible && recheck.Enabled) recheck.PerformClick();
         }
         recheck.Click += async (_, _) => await RunBatch(selection);
+        verify.Click += async (_, _) => await RunBatch(null, verifyOnly: true);
         run.Click += async (_, _) => await RunBatch(null);
         cancel.Click += (_, _) => { if (pending == null) Close(); else Stop(); };
         pause.Click += (_, _) =>
@@ -89,7 +90,9 @@ internal sealed partial class MainForm : Form
         DragDrop += async (_, e) =>
         {
             empty.BackColor = Surface;
-            if (pending == null && e.Data?.GetData(DataFormats.FileDrop, false) is string[] files) await SelectPaths(files);
+            if (pending == null && e.Data is ITypedDataObject data &&
+                data.TryGetData(DataFormats.FileDrop, false, out string[]? files) && files is { Length: > 0 })
+                await SelectPaths(files);
         };
         Shown += async (_, _) =>
         {
@@ -106,10 +109,10 @@ internal sealed partial class MainForm : Form
         {
             using var folders = new FolderBrowserDialog
             {
-                Description = T("提取此文件夹内的文件到上一级", "Move direct files into the parent folder"),
-                UseDescriptionForTitle = true, ShowNewFolderButton = false
+                Description = T("选择要提取的文件夹，可多选", "Choose one or more folders to extract"),
+                Multiselect = true, UseDescriptionForTitle = true, ShowNewFolderButton = false
             };
-            if (folders.ShowDialog(this) == DialogResult.OK) await SelectPaths([folders.SelectedPath]);
+            if (folders.ShowDialog(this) == DialogResult.OK) await SelectPaths(folders.SelectedPaths);
             return;
         }
         using var dialog = new OpenFileDialog { Multiselect = true, DereferenceLinks = false };
@@ -197,6 +200,7 @@ internal sealed partial class MainForm : Form
 
     private void ConfigureMenu(bool firstLaunch, IWin32Window? owner = null, bool folders = false)
     {
+        if (ClassicMenu.Packaged) return;
         var registration = new ClassicMenu(user, AppContext.BaseDirectory, folders);
         try
         {
@@ -248,9 +252,11 @@ internal sealed partial class MainForm : Form
         pause.Text = operation?.Reason == PauseReason.None ? T("暂停", "Pause") : T("继续", "Resume");
     }
 
-    private async Task RunBatch(string[]? files)
+    private async Task RunBatch(string[]? files, bool verifyOnly = false)
     {
-        if (pending != null || files == null && (!run.Enabled || finished || filter.SelectedIndex > 0)) return;
+        if (pending != null || verifyOnly && (!finished || files != null || filter.SelectedIndex > 0 ||
+            !plan.Any(i => i.State == State.Moved)) ||
+            files == null && !verifyOnly && (!run.Enabled || finished || filter.SelectedIndex > 0)) return;
         bool preview = files != null;
         var restore = undoBatch;
         bool pulling = restore == null && extract.Checked;
@@ -285,7 +291,7 @@ internal sealed partial class MainForm : Form
         cancel.Text = T("取消", "Cancel");
         bar.Value = 0;
         bar.Visible = true;
-        var heading = preview ? T("正在检查文件", "Checking files")
+        var heading = verifyOnly ? T("正在核对位置", "Checking locations") : preview ? T("正在检查文件", "Checking files")
             : restore != null ? T("正在恢复文件", "Restoring files") : T("正在移动文件", "Moving files");
         title.Text = heading;
         summary.Text = T("准备中…", "Preparing…");
@@ -298,7 +304,8 @@ internal sealed partial class MainForm : Form
         }
         ShowPacing();
         int total = files?.Length ?? plan.Count;
-        int eligible = preview ? total : plan.Count(i => i.State == State.Ready && !excluded.Contains(i.Source));
+        bool Active(Item item) => verifyOnly ? item.State == State.Moved : item.State == State.Ready && !excluded.Contains(item.Source);
+        int eligible = preview ? total : plan.Count(Active);
         int completed = 0, waiting = 0, delay = -1;
         string? warning = null;
         using var timer = new System.Windows.Forms.Timer { Interval = 150 };
@@ -334,22 +341,38 @@ internal sealed partial class MainForm : Form
         {
             plan = await Task.Run(() =>
             {
-                var activeDrives = preview ? drives : Pacing.Drives(plan
-                    .Where(i => i.State == State.Ready && !excluded.Contains(i.Source)).Select(i => i.Source));
+                var activeDrives = preview ? drives : Pacing.Drives(plan.Where(Active).Select(i => i.Source));
                 using var lease = new DriveLease();
                 lease.Acquire(activeDrives, token, c => Volatile.Write(ref waiting, c));
                 Volatile.Write(ref waiting, 0);
                 token.ThrowIfCancellationRequested();
-                Volatile.Write(ref delay, preferences.ResolveDelay(activeDrives, preview, token));
-                void Report(int n) => Volatile.Write(ref completed, n);
+                Volatile.Write(ref delay, preferences.ResolveDelay(activeDrives, preview || verifyOnly, token));
+                History.Checkpoints? checkpoints = null;
+                void Report(int n)
+                {
+                    Volatile.Write(ref completed, n);
+                    if (checkpoints == null || n == total || control.ResultAt(n - 1)?.Receipt is not { } receipt) return;
+                    try { checkpoints.Add(receipt); }
+                    catch (Exception ex) when (HistoryFailure(ex))
+                    {
+                        // Keep the actual move results, and still try the final atomic snapshot.
+                        checkpoints = null;
+                    }
+                }
+                if (verifyOnly) return Moves.VerifyLocations(plan, token, Report, delay, control);
                 if (files != null)
                 {
-                    if (restore != null) return Moves.PreviewUndo(restore.Records, token, Report, delay, control);
+                    if (restore != null)
+                    {
+                        history.CheckCurrent(restore);
+                        return Moves.PreviewUndo(restore.Records, token, Report, delay, control);
+                    }
                     if (pulling) return Moves.PreviewExtract(files, token, Report, delay, control);
                     return folder == null ? Moves.PreviewRule(files, rule, pattern, token, Report, delay, control)
                         : Moves.PreviewMerge(files, folder, token, Report, delay, control);
                 }
                 if (restore != null) history.CheckCurrent(restore);
+                else if (control.RecordUndo && eligible > 1) checkpoints = new History.Checkpoints(history, user, delay > 0);
                 var results = Moves.Execute(plan, token, Report, delay, control, excluded);
                 if (preferences.KeepHistory)
                 {
@@ -362,12 +385,12 @@ internal sealed partial class MainForm : Form
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            plan = preview ? [] : Moves.Execute(plan, token, excluded: excluded);
+            plan = preview ? [] : verifyOnly ? Moves.VerifyLocations(plan, token) : Moves.Execute(plan, token, excluded: excluded);
         }
         catch (Exception ex) when (HistoryFailure(ex))
         {
             Warn(ex.Message);
-            ResetSelection([]);
+            if (!verifyOnly) ResetSelection([]);
             return;
         }
         finally
@@ -377,7 +400,12 @@ internal sealed partial class MainForm : Form
             pending = null;
             bar.Visible = pause.Visible = false;
             choose.Enabled = pick.Enabled = options.Enabled = grouping.Enabled = cancel.Enabled = true;
-            if (plan.Count == 0) Display();
+            if (plan.Count == 0 || verifyOnly) Display();
+        }
+        if (verifyOnly)
+        {
+            if (token.IsCancellationRequested) listHint.Text = T("已停止核对，没有移动文件。", "Check stopped. No files moved.");
+            return;
         }
         finished = !preview;
         if (finished)

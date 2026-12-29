@@ -86,6 +86,12 @@ New-Item -ItemType Junction -Path $selected -Target $outside | Out-Null
 try {
     $preview = [Files2Folder.Moves]::PreviewUndo($receipt, $token)
     $result = [Files2Folder.Moves]::Execute($undo, $token, $null)
+    $check = [Files2Folder.Moves]::VerifyLocations($moved, $token)
+    if ($check[0].State -ne 'Moved' -or $check[0].Location -ne 'Review' -or
+        $check[0].Reason -notmatch 'Reparse' -or $check[0].Receipt -ne $receipt[0]) {
+        throw 'Location check accepted a substituted source or lost the move record'
+    }
+    'PASS read-only location check flags a substituted junction and retains the receipt'
     foreach ($item in $preview[0], $result[0]) {
         if ($item.State -ne 'Skipped' -or $item.Reason -notmatch 'Reparse') { throw "Undo followed link $item" }
     }

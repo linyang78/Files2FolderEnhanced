@@ -75,7 +75,8 @@ internal sealed partial class MainForm
         await Until(() => pending == null);
         Expect(run.Enabled && grid.RowCount == 3 && grid[1, 0].Value as string == files[0], "Initial file preview");
         grid.Rows[0].Selected = true;
-        string? details = grid.GetClipboardContent()?.GetData(DataFormats.UnicodeText, false) as string;
+        string? details = null;
+        grid.GetClipboardContent()?.TryGetData(DataFormats.UnicodeText, false, out details);
         Expect(details != null && details.Contains(files[0]) && details.Contains(At("A/A.txt")), "Copied paths were truncated");
         Console.WriteLine("PASS file-drop only and full paths in clipboard data without changing the clipboard");
         naming.SelectedIndex = (int)NamingRule.Match;
@@ -139,8 +140,20 @@ internal sealed partial class MainForm
         await Until(() => pending == null);
         Expect(plan.Select(i => i.State).SequenceEqual([State.Moved, State.Skipped, State.Moved]) &&
             File.Exists(files[1]) && history.Load()?.Records.Length == 2, "Unselected files moved or logged");
+        var savedId = history.Load()!.Id;
+        verify.PerformClick();
+        await Until(() => pending == null);
+        Expect(!run.Enabled && plan.Where(i => i.State == State.Moved).All(i => i.Location == LocationCheck.Matches)
+            && history.Load()?.Id == savedId, "Location check changed the undo record or movement state");
         await OpenUndo();
         Expect(plan.Count == 2 && run.Enabled && undoBatch != null, "Undo preview");
+        await SelectPaths([files[1]]);
+        Expect(pending == null && undoBatch == null && separate.Checked && run.Enabled &&
+            plan.Count == 1 && plan[0].Source == files[1] && plan[0].Destination == At("B/B.txt") &&
+            history.Load()?.Id == savedId, "New selection ran the old undo preview");
+        await OpenUndo();
+        Expect(undoBatch?.Id == savedId && run.Enabled, "Undo record lost after changing selection");
+        Console.WriteLine("PASS replacing a merge undo preview with a new selection");
         run.PerformClick();
         await Until(() => pending == null);
         Expect(original.SequenceEqual(files.Select(Hash)) && !history.Exists, "Undo contents");

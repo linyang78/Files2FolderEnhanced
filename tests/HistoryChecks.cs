@@ -15,6 +15,48 @@ static class HistoryChecks
             foreach (var path in names) File.WriteAllText(path, Guid.NewGuid().ToString());
             var before = names.Select(File.ReadAllText).ToArray();
             var result = Moves.Execute(Moves.Preview(names));
+            using (var key = MenuChecks.OpenPrivate(root.FullName))
+            {
+                var journal = new History.Checkpoints(store, key, paced: true);
+                journal.Add(result[0].Receipt!);
+                var first = store.Load()!;
+                using (var writer = new Mutex(false, @"Local\Files2FolderEnhanced.History"))
+                using (var started = new ManualResetEventSlim())
+                {
+                    if (!writer.WaitOne(5000)) throw new TimeoutException("History lock busy");
+                    Task<UndoBatch?> reading;
+                    try
+                    {
+                        reading = Task.Run(() => { started.Set(); return store.Load(); });
+                        if (!started.Wait(3000) || reading.Wait(100)) throw new Exception("Reader raced a checkpoint append");
+                        journal.Add(result[1].Receipt!);
+                    }
+                    finally { writer.ReleaseMutex(); }
+                    if (reading.GetAwaiter().GetResult()?.Records.Length != 2) throw new Exception("Read stale checkpoint");
+                    Console.WriteLine("PASS concurrent checkpoint reader waits for writer");
+                }
+                var recovered = new History(At("state")).Load()!;
+                if (!recovered.Interrupted || recovered.Records.Length != 2 ||
+                    Moves.PreviewUndo(recovered.Records).Any(i => i.State != State.Ready))
+                    throw new Exception("Cannot resume interrupted undo records");
+                try { store.CheckCurrent(first); throw new Exception("Stale partial snapshot accepted"); }
+                catch (InvalidOperationException) { }
+                var path = Directory.GetFiles(At("state")).Single();
+                var journalBytes = File.ReadAllBytes(path);
+                if (journalBytes.AsSpan().IndexOf("second.txt"u8) >= 0) throw new Exception("Cleartext checkpoint");
+                File.WriteAllBytes(path, journalBytes[..^5]);
+                var completePage = store.Load()!;
+                if (completePage.Records.Single() != result[0].Receipt) throw new Exception("Partial page accepted");
+                journalBytes[^4] ^= 1;
+                File.WriteAllBytes(path, journalBytes);
+                try { store.Load(); throw new Exception("Tampered checkpoint accepted"); }
+                catch (CryptographicException) { }
+                store.SaveResults(result, null);
+                try { journal.Add(result[0].Receipt!); throw new Exception("Stale journal extended a newer record"); }
+                catch (InvalidOperationException) { }
+                if (store.Load()!.Interrupted) throw new Exception("Final record marked incomplete");
+                Console.WriteLine("PASS encrypted checkpoints, incomplete tail, tamper rejection and stale writer protection");
+            }
             store.SaveResults(result, null);
             var entry = new History(At("state")).Load()!;
             if (entry.Records.Length != 2 || !entry.Records.SequenceEqual(result.Select(i => i.Receipt)))
@@ -24,11 +66,17 @@ static class HistoryChecks
             if (encrypted.AsSpan().IndexOf("first.txt"u8) >= 0) throw new Exception("History contains cleartext");
             store.SaveResults(Moves.Execute(Moves.Preview([At("missing.txt")])), null);
             store.CheckCurrent(entry);
+            using (var key = MenuChecks.OpenPrivate(root.FullName))
+            {
+                var journal = new History.Checkpoints(store, key, paced: true);
+                foreach (var record in entry.Records) journal.Add(record);
+                entry = store.Load()!;
+            }
             File.WriteAllText(names[0], "conflict");
             var partial = Moves.Execute(Moves.PreviewUndo(entry.Records));
             store.SaveResults(partial, entry);
             var left = store.Load()!;
-            if (left.Records.Single() != entry.Records[0] || File.ReadAllText(names[0]) != "conflict" ||
+            if (!left.Interrupted || left.Records.Single() != entry.Records[0] || File.ReadAllText(names[0]) != "conflict" ||
                 File.ReadAllText(names[1]) != before[1]) throw new Exception("Partial history lost");
             try { store.SaveResults(partial, entry); throw new Exception("Stale history accepted"); }
             catch (InvalidOperationException) { }

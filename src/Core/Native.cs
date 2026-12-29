@@ -41,7 +41,8 @@ internal static class Native
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, byte[] info, uint size);
 
-    internal static string Long(string path) => @"\\?\" + path;
+    private const string Prefix = @"\\?\";
+    private static string Long(string path) => Prefix + path;
 
     internal static bool Exists(string path)
     {
@@ -90,15 +91,18 @@ internal static class Native
     internal static long ChangeTime(SafeFileHandle file) =>
         GetFileInformationByHandleEx(file, 0, out var info, (uint)Marshal.SizeOf<BasicInfo>()) ? info.ChangeTime : 0;
 
-    internal static void Rename(SafeFileHandle source, string destination)
+    internal static void Rename(SafeFileHandle source, string destination, ref byte[] data)
     {
         // x64 FILE_RENAME_INFO: ReplaceIfExists = FALSE, RootDirectory = NULL.
-        string name = Long(destination);
-        int bytes = name.Length * sizeof(char);
-        byte[] data = new byte[20 + bytes + 2];
+        int bytes = (Prefix.Length + destination.Length) * sizeof(char);
+        int length = 20 + bytes + sizeof(char);
+        if (data.Length < length) data = new byte[length];
+        data.AsSpan(0, 16).Clear();
         BitConverter.TryWriteBytes(data.AsSpan(16), bytes);
-        Encoding.Unicode.GetBytes(name, data.AsSpan(20));
-        if (!SetFileInformationByHandle(source, 3, data, (uint)data.Length))
+        int prefix = Encoding.Unicode.GetBytes(Prefix, data.AsSpan(20));
+        Encoding.Unicode.GetBytes(destination, data.AsSpan(20 + prefix));
+        data.AsSpan(20 + bytes, sizeof(char)).Clear();
+        if (!SetFileInformationByHandle(source, 3, data, (uint)length))
             throw new Win32Exception();
     }
 }
@@ -109,22 +113,23 @@ internal sealed class DirectoryLocks : IDisposable
     private string? pinned, writeParent;
     private FolderId identity;
 
-    internal FolderId Hold(string path, string? targetParent = null)
+    internal FolderId Hold(ReadOnlySpan<char> path, string? targetParent = null)
     {
         // Upward moves need FILE_ADD_FILE on the pinned parent, just like downward moves.
-        if (pinned == path && writeParent == targetParent) return identity;
+        if (path.SequenceEqual(pinned) && writeParent == targetParent) return identity;
         Release();
+        string full = path.ToString();
         for (int end = 3; ; )
         {
-            string part = path[..end];
+            string part = full[..end];
             var handle = Native.Open(part, true, move: part == targetParent);
             handles.Add(handle);
             identity = Native.Inspect(handle, true).Folder;
             if (end == path.Length) break;
-            end = path.IndexOf('\\', end == 3 ? end : end + 1);
+            end = full.IndexOf('\\', end == 3 ? end : end + 1);
             if (end < 0) end = path.Length;
         }
-        pinned = path;
+        pinned = full;
         writeParent = targetParent;
         return identity;
     }

@@ -2,6 +2,8 @@ namespace Files2Folder;
 
 public static partial class Moves
 {
+    private const string UnstableId = "Drive uses path-based IDs. Verify manually / 挂载盘文件标识随路径变化，请手动核对";
+
     public static IReadOnlyList<Item> PreviewUndo(IReadOnlyList<MoveRecord> records,
         CancellationToken stop = default, Action<int>? progress = null, int delayMs = 0, BatchControl? control = null)
     {
@@ -22,6 +24,7 @@ public static partial class Moves
                     Path.GetDirectoryName(source) != target && Path.GetDirectoryName(target) != source ||
                     !seen.Add(item.Source))
                     throw new Skip("Invalid undo record / 撤销记录的路径无效");
+                if (record.PathBasedId) throw new Skip(UnstableId);
                 if (!record.CanVerify())
                     throw new Skip("File identity unavailable / 无法可靠核对文件身份");
                 item = item with
@@ -39,6 +42,7 @@ public static partial class Moves
     public static IReadOnlyList<Item> PreviewExtract(IReadOnlyList<string> folders,
         CancellationToken stop = default, Action<int>? progress = null, int delayMs = 0, BatchControl? control = null)
     {
+        control ??= new BatchControl();
         using var batch = new Batch(delayMs, stop, control);
         var plan = new List<Item>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -51,8 +55,7 @@ public static partial class Moves
             {
                 CheckPath(path);
                 if (!seen.Add(path)) throw new Skip("Duplicate / 重复选择");
-                int delay = first == 0 ? 0 : delayMs;
-                if (control != null ? !control.Wait(delay, stop) : delay > 0 && stop.WaitHandle.WaitOne(delay))
+                if (!control.Wait(control.Delay(delayMs, seen.Count - 1), stop))
                     stop.ThrowIfCancellationRequested();
                 using var locks = new DirectoryLocks();
                 var id = locks.Hold(path);
@@ -73,8 +76,9 @@ public static partial class Moves
                 plan.RemoveRange(first, plan.Count - first);
                 plan.Add(Error(new Item(path), ex));
             }
+            control.Complete(null, plan[first]);
         }
-        if (control != null) control.DiscoveredItems = plan.Count;
+        control.DiscoveredItems = plan.Count;
         seen.Clear();
         for (int i = 0; i < plan.Count; i++)
         {

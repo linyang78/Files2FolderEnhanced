@@ -179,12 +179,17 @@ internal sealed partial class MainForm
             theme.Items.AddRange([T("跟随系统", "System"), T("浅色", "Light"), T("深色", "Dark")]);
             theme.SelectedIndex = (int)initial.Theme;
             theme.AccessibleName = T("主题", "Theme");
-            var menu = ActionButton(T("文件菜单…", "File menu…"));
-            menu.Click += (_, _) => owner.ConfigureMenu(false, this);
-            var folders = ActionButton(T("文件夹菜单…", "Folder menu…"));
-            folders.Click += (_, _) => owner.ConfigureMenu(false, this, folders: true);
             Add(T("界面语言", "Language"), language, Note(T("主题", "Theme")), theme);
-            Add(T("资源管理器", "Explorer"), menu, folders);
+            if (ClassicMenu.Packaged)
+                Add(T("资源管理器", "Explorer"), Note(T("右键菜单由 MSIX 包管理。", "Menus are managed by the MSIX package.")));
+            else
+            {
+                var menu = ActionButton(T("文件菜单…", "File menu…"));
+                menu.Click += (_, _) => owner.ConfigureMenu(false, this);
+                var folders = ActionButton(T("文件夹菜单…", "Folder menu…"));
+                folders.Click += (_, _) => owner.ConfigureMenu(false, this, folders: true);
+                Add(T("资源管理器", "Explorer"), menu, folders);
+            }
             automatic.Text = T("选择文件后自动预览，移动前仍需确认", "Preview selections automatically. Moves still require confirmation.");
             automatic.Checked = initial.AutoPreview;
             Add("", automatic);

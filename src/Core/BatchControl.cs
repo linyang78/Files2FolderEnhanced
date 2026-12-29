@@ -84,8 +84,9 @@ public sealed class BatchControl
         }
     }
 
-    internal int Delay(int interval) => attempts == 0 || interval == 0 ? 0 :
-        interval + (RestEvery > 0 && attempts % RestEvery == 0 ? RestMs : 0);
+    internal int Delay(int interval) => Delay(interval, attempts);
+    internal int Delay(int interval, int processed) => processed == 0 || interval == 0 ? 0 :
+        interval + (RestEvery > 0 && processed % RestEvery == 0 ? RestMs : 0);
 
     internal long Begin(string path)
     {
@@ -98,14 +99,18 @@ public sealed class BatchControl
         }
     }
 
-    internal void Complete(long start, Item result)
+    internal void Complete(long? start, Item result)
     {
         bool disconnected = PauseOnDisconnect && IsDisconnected(result);
         lock (gate)
         {
-            attempts++;
-            lastCompleted = ActiveTime;
-            workMs += Math.Max(0, lastCompleted - start);
+            // Folder discovery has its own pacing and must not inflate the file progress estimate.
+            if (start.HasValue)
+            {
+                attempts++;
+                lastCompleted = ActiveTime;
+                workMs += Math.Max(0, lastCompleted - start.Value);
+            }
             failures = result.State == State.Failed ? failures + 1 : 0;
             if (disconnected)
                 Pause(PauseReason.Disconnected);

@@ -33,6 +33,25 @@ static class BatchChecks
             if (waiting.GetAwaiter().GetResult().Count != paths.Length) throw new Exception("Preview failed to resume");
             Console.WriteLine("PASS manual pause before preview and resume");
 
+            var emptyA = Directory.CreateDirectory(Path.Combine(root.FullName, "empty-a")).FullName;
+            var emptyB = Directory.CreateDirectory(Path.Combine(root.FullName, "empty-b")).FullName;
+            var listing = new BatchControl { RestEvery = 1, RestMs = 180 };
+            clock.Restart();
+            var empty = Moves.PreviewExtract([emptyA, emptyB], timeout.Token, delayMs: 5, control: listing);
+            if (clock.ElapsedMilliseconds < 140 || empty.Count != 2 || empty.Any(i => i.State != State.Skipped))
+                throw new Exception("Folder listing missed its periodic rest");
+            var unreadable = new BatchControl { FailureLimit = 1 };
+            using (File.Open(paths[0], FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var scanning = Task.Run(() => Moves.PreviewExtract([paths[0], emptyB], timeout.Token, control: unreadable));
+                if (!SpinWait.SpinUntil(() => unreadable.Reason == PauseReason.Failures || scanning.IsCompleted, 3000) ||
+                    scanning.IsCompleted) throw new Exception("Folder read failure did not pause before the next folder");
+                unreadable.Resume();
+                if (!scanning.GetAwaiter().GetResult().Select(i => i.State).SequenceEqual([State.Failed, State.Skipped]))
+                    throw new Exception("Wrong extraction result after a listing failure");
+            }
+            Console.WriteLine("PASS extraction pauses on folder listing failures and rests between folders");
+
             var failures = new BatchControl { FailureLimit = 2 };
             using var first = File.Open(paths[0], FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             using var second = File.Open(paths[1], FileMode.Open, FileAccess.ReadWrite, FileShare.None);
